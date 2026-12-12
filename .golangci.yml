@@ -1,0 +1,22 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - gosec
+    - depguard
+  settings:
+    depguard:
+      rules:
+        bounded-contexts:
+          files:
+            - "**/internal/modules/billing/**"
+          deny:
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/clinical/repository"
+              desc: "Pelanggaran batas Bounded Context (TDD.md §2.2): gunakan contract interface atau NATS Outbox event."
+
+run:
+  timeout: 3m
