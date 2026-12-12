@@ -1,0 +1,88 @@
+name: simrs-sidawangi-prod-single
+
+# Profil A — Single Existing Server Production Topology (32-64 GB RAM, No Ceph):
+# - DB, Valkey, NATS, OpenBao, dan E-Klaim NCC berada pada simrs_internal (internal: true; nol port LAN).
+# - Hanya reverse proxy TLS (:443) terbuka ke LAN rumah sakit.
+# - Dilarang keras menjalankan 'build:' di server produksi; hanya menarik immutable digest/tag terverifikasi.
+
+networks:
+  simrs_internal:
+    driver: bridge
+    internal: true
+  simrs_edge:
+    driver: bridge
+
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg18
+    restart: always
+    environment:
+      POSTGRES_DB: simrs_prod
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PROD_PG_SUPER_PASSWORD:?PROD_PG_SUPER_PASSWORD wajib disuntik dari OpenBao}
+    networks:
+      - simrs_internal
+    volumes:
+      - ${PROD_PG_DATA_DIR:-/srv/simrs/pgdata}:/home/postgres/pgdata/data
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    restart: always
+    command: ["valkey-server", "--requirepass", "${PROD_VALKEY_PASSWORD:?wajib dari OpenBao}"]
+    networks:
+      - simrs_internal
+
+  nats:
+    image: nats:2-alpine
+    restart: always
+    command: ["-js", "-sd", "/data"]
+    networks:
+      - simrs_internal
+    volumes:
+      - ${PROD_NATS_DATA_DIR:-/srv/simrs/nats}:/data
+
+  eklaim-grouper:
+    image: harbor.sidawangi.local/simrs/eklaim-ncc:${EKLAIM_IMAGE_TAG:?EKLAIM_IMAGE_TAG wajib diset}
+    restart: always
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks:
+      - simrs_internal
+
+  flipt:
+    image: flipt/flipt:v1.62.1
+    restart: always
+    environment:
+      FLIPT_STORAGE_TYPE: local
+      FLIPT_STORAGE_LOCAL_PATH: /var/opt/flipt
+    networks:
+      - simrs_internal
+    volumes:
+      - ../dev/flipt/features.yml:/var/opt/flipt/default/features.yml:ro
+
+  simrs-core:
+    image: harbor.sidawangi.local/simrs/simrs-core:${SIMRS_IMAGE_TAG:?SIMRS_IMAGE_TAG rilis produksi wajib bertag SemVer}
+    restart: always
+    depends_on:
+      - postgres
+      - valkey
+      - nats
+      - flipt
+    environment:
+      SIMRS_ENV: production
+      SIMRS_FACILITY_ID: ${SIMRS_FACILITY_ID:?wajib diset}
+      PG_DSN: ${PROD_PG_DSN:?wajib disuntik dari OpenBao}
+    networks:
+      - simrs_internal
+      - simrs_edge
+
+  reverse-proxy:
+    image: envoyproxy/envoy:distroless-v1.33-latest
+    restart: always
+    depends_on:
+      - simrs-core
+    ports:
+      - "443:8443"
+    networks:
+      - simrs_edge
