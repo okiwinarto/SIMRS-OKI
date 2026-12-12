@@ -39,6 +39,9 @@ openbao-unseal*
 *.hl7
 *.edf
 *.sql
+!services/**/migrations/*.sql
+!services/**/queries/*.sql
+!deploy/**/postgres/*.sql
 *.sql.gz
 *.sql.zst
 *.dump
