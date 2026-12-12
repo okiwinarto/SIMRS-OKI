@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada proyek **Mega Project SIMRS UOBK RSD Sidawangi Provinsi Jawa Barat** didokumentasikan di berkas ini dengan standar Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [v1.1.0-plans] - 2026-12-12
+
+### Added
+- **Rencana Implementasi Terstruktur & Terpecah 18 Bagian (`docs/plans/`):**
+  - `docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md`: Peta induk pemecahan konstruksi SIMRS menjadi **18 Bagian Teruji Mandiri (`P01`–`P18`)** lintas Wave 1 (`P01`–`P12`), Wave 2 (`P13`–`P16`), dan Wave 3–4 (`P17`–`P18`), dilengkapi grafik dependensi & paralelisasi, *playbook* rekayasa 100% Antigravity (*Just-in-Time Micro-Plans*, TDD, CI Gates, nol PHI), daftar cek *toolchain* Windows, dan matriks 10–15% gerbang non-kode manusia/RS.
+  - `docs/plans/P01-monorepo-core-foundation.md`: Rencana TDD 5 Task lengkap untuk membangun workspace monorepo Go/pnpm/`sqlc`/`golangci-lint` (`depguard`), dev sandbox Docker (`PG 18`, `Valkey`, `NATS`, `Typesense`, `OpenBao`, `Keycloak`, `Flipt` 29 `mod_*` OFF), migrasi `PG 18 FORCE RLS` + trigger Red Line #1 `SQLSTATE 42501`, paket platform `WithTenantTx`/RFC 9457/`X-Context-Patient-Id 409`/`Idempotency-Key`/`ScrubPII`, serta Extension SPI.
+  - `docs/plans/P02-design-system-and-rme-shell.md`: Rencana TDD 5 Task lengkap untuk `@simrs/design-tokens` (Daylight + Night-Shift `#0F172A`, *Deep Pulmonary Teal*, WCAG 2.2 AA, *Tall Man* LASA) dan `apps/simrs-desk` (`React 19.3`, `Tailwind 4.3.5`, `Alt+N`, `PatientContextBannerLock` `64px` dengan `sessionStorage` + `HTTP 409`, `Ctrl+K`, *Offline-First OPFS* WebCrypto `AES-256-GCM` ber-*idle lock* `120–180s` + *legal guard*, serta 3-column workspace berpanel `ClinicalEvidenceChips` bebas nominal rupiah).
+
+### Changed
+- Memperbarui `README.md` (menambahkan Bagian `6. Rencana Implementasi Terstruktur` dan rujukan eksekusi awal `P01`) serta menyinkronkan versi proyek ke `v1.1.0-plans`.
+
 ## [v1.0.0-blueprint] - 2026-12-12
 
 ### Added

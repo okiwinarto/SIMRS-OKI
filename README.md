@@ -1,6 +1,6 @@
 # Mega Project SIMRS — UOBK RSD Sidawangi Provinsi Jawa Barat
 
-**Versi Proyek:** `v1.0.0-blueprint` *(Blueprint SDLC Resmi Pasca-Penguncian 12 ADR)*  
+**Versi Proyek:** `v1.1.0-plans` *(Cetak Biru `v1.0.0-blueprint` + Rencana Implementasi Modular 18 Bagian `P01–P18`)*  
 **Target Institusi:** UOBK Rumah Sakit Daerah (RSD) Sidawangi Provinsi Jawa Barat (Kabupaten Cirebon)  
 **Horizon Arsitektur:** 2026–2036+ (>10 Tahun) & Retensi Arsip RME ≥25 Tahun (2026–2051+)  
 **Kepemilikan Kode Sumber:** 100% Milik UOBK RSD Sidawangi / Pemerintah Provinsi Jawa Barat (**ADR-006**)
@@ -71,10 +71,17 @@ Versi **`v1.0.0-blueprint`** mengunci hasil riset mendalam 3 gelombang (`docs/re
 | **09** | [`docs/research/09-benchmark-simrs-dunia-dan-modul-ekspansi-masa-depan.md`](docs/research/09-benchmark-simrs-dunia-dan-modul-ekspansi-masa-depan.md) | Benchmark SIMRS global–nasional (*EMRAM/INFRAM/DIAM/AMAM Stage 7*) & Katalog 29 modul ekspansi *plug-and-play* (`mod_*.*`). |
 | **10** | [`docs/research/10-optimalisasi-klaim-inacbg-dan-idrg-mastery.md`](docs/research/10-optimalisasi-klaim-inacbg-dan-idrg-mastery.md) | Flagship Optimalisasi Klaim: mekanika INA-CBG vs iDRG 7-digit, PCCL, 4 bukti kumulatif Anti-Fraud, 7 Pilar Optimalisasi, & 6 studi kasus Sidawangi. |
 
+### 6. Rencana Implementasi Terstruktur & *Spec-Driven Playbook* (`docs/plans/`)
+| Berkas | Cakupan & Fungsi Eksekusi |
+| :--- | :--- |
+| [`docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md`](docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md) | Pemecahan pembangunan SIMRS menjadi **18 Bagian Terisolasi (`P01`–`P18`)**, grafik dependensi & jalur paralel, playbook eksekusi 100% Antigravity (*Just-in-Time Micro-Plans* + TDD + CI Gates), cek *toolchain* Windows, & matriks gerbang non-kode RS. |
+| [`docs/plans/P01-monorepo-core-foundation.md`](docs/plans/P01-monorepo-core-foundation.md) | Rencana TDD 5 Task siap eksekusi untuk `P01`: workspace Go/pnpm/`sqlc`/`golangci-lint` (`depguard`), sandbox Docker dev (`PG 18`, `Valkey`, `NATS`, `Flipt` 29 `mod_*` OFF), migrasi PG 18 `FORCE RLS` + trigger `42501`, `WithTenantTx` + RFC 9457 + `409` + Idempotency, & Extension SPI. |
+| [`docs/plans/P02-design-system-and-rme-shell.md`](docs/plans/P02-design-system-and-rme-shell.md) | Rencana TDD 5 Task siap eksekusi untuk `P02`: `@simrs/design-tokens` (Daylight + Night-Shift `#0F172A`, *Deep Pulmonary Teal*, WCAG 2.2 AA, *Tall Man* LASA), `apps/simrs-desk` (`React 19.3`, `Tailwind 4.3.5`, `Alt+N`), `PatientContextBannerLock` `64px` (`HTTP 409`), `Offline-First OPFS` WebCrypto (`120–180s` *idle lock*), & 3-column shell + *Evidence Chips* bebas rupiah. |
+
 ---
 
 ## Tata Kelola Git & Langkah Awal Menuju Wave 1 MVP
 
-- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola secara lokal dengan kontrol versi Git dan tag SemVer **`v1.0.0-blueprint`**. Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
+- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola dengan kontrol versi Git (`v1.0.0-blueprint` $\rightarrow$ **`v1.1.0-plans`**). Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
 - **Konfigurasi Lingkungan:** Salin `.env.example` menjadi `.env` hanya untuk lingkungan pengembangan lokal (*sandbox* tanpa data pasien nyata/PHI) dan gunakan **OpenBao `v2.7.3`** untuk seluruh rahasia lingkungan uji terintegrasi dan produksi.
-- **Tahap Berikutnya:** Mulai Fase 0 & Wave 1 dengan menyusun rencana teknis terperinci per modul (*implementation plan*) untuk *scaffolding* monorepo `simrs-core`, skema PostgreSQL 18 + RLS, dan kerangka *Golden Claims Suite* di `tests/golden-claims/`.
+- **Tahap Berikutnya:** Mulai eksekusi **`P01`** sesuai [`docs/plans/P01-monorepo-core-foundation.md`](docs/plans/P01-monorepo-core-foundation.md) (*check toolchain* Windows, inisialisasi workspace, sandbox Docker dev, migrasi `PG 18 + FORCE RLS`, `WithTenantTx`, & Extension SPI).
