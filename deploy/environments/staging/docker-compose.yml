@@ -1,8 +1,7 @@
 name: simrs-sidawangi-staging
 
-# Isolated Staging / UAT stack:
-# - Uses dedicated simrs_staging DB, OpenBao staging, and official Sandbox Kemenkes/BPJS/BJB endpoints.
-# - Internal services stay strictly inside simrs_internal network.
+# Isolated Staging / UAT stack (100% standalone; zero reference to dev/):
+# - Dedicated simrs_staging DB, simrs_app non-superuser role, OpenBao staging, and Sandbox endpoints.
 
 networks:
   simrs_internal:
@@ -19,9 +18,12 @@ services:
       POSTGRES_DB: simrs_staging
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${STAGING_PG_SUPER_PASSWORD:?STAGING_PG_SUPER_PASSWORD wajib diset via OpenBao/env staging}
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD:?PG_APP_PASSWORD wajib diset via OpenBao/env staging}
     networks:
       - simrs_internal
     volumes:
+      - ./postgres/init-extensions.sql:/docker-entrypoint-initdb.d/00-init-extensions.sql:ro
+      - ./postgres/01-create-app-role.sh:/docker-entrypoint-initdb.d/01-create-app-role.sh:ro
       - staging_pg_data:/home/postgres/pgdata/data
 
   valkey:
@@ -49,7 +51,7 @@ services:
     networks:
       - simrs_internal
     volumes:
-      - ../dev/flipt/features.yml:/var/opt/flipt/default/features.yml:ro
+      - ./flipt/features.yml:/var/opt/flipt/default/features.yml:ro
 
   simrs-core:
     image: harbor.sidawangi.local/simrs/simrs-core:${SIMRS_IMAGE_TAG:?SIMRS_IMAGE_TAG rilis staging wajib eksplisit}
@@ -63,6 +65,7 @@ services:
       SIMRS_ENV: staging
       SIMRS_FACILITY_ID: ${SIMRS_FACILITY_ID:?wajib diset}
       PG_DSN: ${STAGING_PG_DSN:?wajib diset}
+      OPENFEATURE_FLIPT_ADDR: http://flipt:8080
     networks:
       - simrs_internal
       - simrs_edge

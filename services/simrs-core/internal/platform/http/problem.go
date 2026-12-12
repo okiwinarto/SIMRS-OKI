@@ -33,7 +33,9 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, det
 	instance := ""
 	if r != nil {
 		corrID = r.Header.Get("X-Correlation-Id")
-		instance = r.URL.Path
+		if r.URL != nil {
+			instance = r.URL.Path
+		}
 	}
 
 	payload := ProblemDetail{
@@ -46,7 +48,11 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, det
 		Violations:    violations,
 	}
 
+	if corrID != "" {
+		w.Header().Set("X-Correlation-Id", corrID)
+	}
 	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }

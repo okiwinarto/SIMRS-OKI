@@ -10,12 +10,14 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
 	// HeaderIdempotencyKey carries the client-generated UUIDv7 idempotency token.
 	HeaderIdempotencyKey = "Idempotency-Key"
 	maxIdempotentBodyLen = 10 << 20 // 10 MiB
+	storeOpTimeout       = 2 * time.Second
 )
 
 var (
@@ -57,11 +59,11 @@ func NewInMemoryIdempotencyStore() *InMemoryIdempotencyStore {
 	return &InMemoryIdempotencyStore{entries: make(map[string]*idempotencyEntry)}
 }
 
-// SeedInFlightForTest marks key as currently processing to verify 409 Conflict handling.
-func (s *InMemoryIdempotencyStore) SeedInFlightForTest(key string) error {
+// SeedInFlightForTest marks a scoped or raw key as currently processing to verify 409 Conflict handling.
+func (s *InMemoryIdempotencyStore) SeedInFlightForTest(scopedKey string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries[key] = &idempotencyEntry{inFlight: true}
+	s.entries[scopedKey] = &idempotencyEntry{inFlight: true}
 	return nil
 }
 
@@ -116,15 +118,30 @@ func (s *InMemoryIdempotencyStore) Release(_ context.Context, key string) error 
 	return nil
 }
 
+// BuildScopedIdempotencyKey namespaces client idempotency keys by facility, method, and URL path.
+func BuildScopedIdempotencyKey(r *http.Request, rawKey string) string {
+	facility := strings.TrimSpace(r.Header.Get("X-Facility-Id"))
+	if facility == "" {
+		facility = "_unscoped"
+	}
+	path := ""
+	if r.URL != nil {
+		path = r.URL.Path
+	}
+	return facility + "|" + r.Method + "|" + path + "|" + rawKey
+}
+
 // IdempotencyMiddleware enforces SHA-256 request parity across Idempotency-Key retries.
 func IdempotencyMiddleware(store IdempotencyStore) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			key := strings.TrimSpace(r.Header.Get(HeaderIdempotencyKey))
-			if key == "" || !isMutatingMethod(r.Method) {
+			rawKey := strings.TrimSpace(r.Header.Get(HeaderIdempotencyKey))
+			if rawKey == "" || !isMutatingMethod(r.Method) {
 				next.ServeHTTP(w, r)
 				return
 			}
+
+			scopedKey := BuildScopedIdempotencyKey(r, rawKey)
 
 			bodyBytes, err := io.ReadAll(io.LimitReader(r.Body, maxIdempotentBodyLen+1))
 			if err != nil {
@@ -137,10 +154,10 @@ func IdempotencyMiddleware(store IdempotencyStore) func(http.Handler) http.Handl
 			}
 			r.Body = io.NopCloser(bytes.NewReader(bodyBytes))
 
-			sum := sha256.Sum256(bodyBytes)
+			sum := sha256.Sum256(append([]byte(r.Method+"|"+r.URL.Path+"|"), bodyBytes...))
 			payloadHash := hex.EncodeToString(sum[:])
 
-			stored, acqErr := store.AcquireOrLookup(r.Context(), key, payloadHash)
+			stored, acqErr := store.AcquireOrLookup(r.Context(), scopedKey, payloadHash)
 			if acqErr != nil {
 				switch {
 				case errors.Is(acqErr, ErrIdempotencyInFlight):
@@ -167,7 +184,9 @@ func IdempotencyMiddleware(store IdempotencyStore) func(http.Handler) http.Handl
 			completed := false
 			defer func() {
 				if !completed {
-					_ = store.Release(r.Context(), key)
+					relCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeOpTimeout)
+					defer cancel()
+					_ = store.Release(relCtx, scopedKey)
 				}
 			}()
 
@@ -182,10 +201,14 @@ func IdempotencyMiddleware(store IdempotencyStore) func(http.Handler) http.Handl
 					w.Header().Add(k, v)
 				}
 			}
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+
+			storeCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeOpTimeout)
+			defer cancel()
 			if rec.status >= http.StatusInternalServerError {
-				_ = store.Release(r.Context(), key)
+				_ = store.Release(storeCtx, scopedKey)
 			} else {
-				_ = store.Complete(r.Context(), key, payloadHash, rec.status, rec.header.Get("Content-Type"), rec.buf.Bytes())
+				_ = store.Complete(storeCtx, scopedKey, payloadHash, rec.status, rec.header.Get("Content-Type"), rec.buf.Bytes())
 			}
 			completed = true
 

@@ -36,7 +36,3 @@ SET content_jsonb = $3,
     version = version + 1
 WHERE version_id = $1
   AND version = $2;
-
--- name: DeleteClinicalDocumentVersionForTest :exec
-DELETE FROM clinical.clinical_document_versions
-WHERE version_id = $1;

@@ -50,6 +50,18 @@ var CanonicalModuleIDs = []string{
 	"mod_mobile_clinic",
 }
 
+// MandatoryCapabilities enforces non-bypassable regulatory gates per module ID (ADR-005 / FR-125 / Gate 3).
+var MandatoryCapabilities = map[string][]string{
+	"mod_mcu":          {"DPIA_GATE_2"},
+	"mod_cathlab":      {"BAPETEN_BALIS"},
+	"mod_radiotherapy": {"BAPETEN_BALIS"},
+	"mod_nucmed":       {"BAPETEN_BALIS"},
+	"mod_dialysis":     {"IZIN_DIALISIS_KEMENKES", "FRISTA_MANDATORY"},
+	"mod_genomics":     {"DPIA_GATE_4", "KOMITE_ETIK_MTA"},
+	"mod_academic":     {"DPJP_COSIGN_MANDATORY"},
+	"mod_mobile_clinic": {"BAPETEN_BALIS", "TPM_LUKS2"},
+}
+
 // PermissionDescriptor declares a module RBAC/ABAC permission entry.
 type PermissionDescriptor struct {
 	Code        string
@@ -176,7 +188,18 @@ func (reg *Registry) isModuleReady(ctx context.Context, facilityID string, plugi
 	if !reg.eval.IsEnabled(ctx, plugin.FlagKey(), facilityID) {
 		return false
 	}
-	return reg.caps.HasCapabilities(ctx, facilityID, plugin.RequiredCapabilities())
+	return reg.caps.HasCapabilities(ctx, facilityID, effectiveCapabilities(plugin))
+}
+
+// effectiveCapabilities merges framework-enforced MandatoryCapabilities with plugin-declared gates.
+func effectiveCapabilities(plugin ModulePlugin) []string {
+	req := slices.Clone(plugin.RequiredCapabilities())
+	for _, mandatory := range MandatoryCapabilities[plugin.ID()] {
+		if !slices.Contains(req, mandatory) {
+			req = append(req, mandatory)
+		}
+	}
+	return req
 }
 
 // RequireModuleEnabled blocks dormant or unlicensed extension endpoints with HTTP 403 RFC 9457.
@@ -187,10 +210,11 @@ func RequireModuleEnabled(eval flags.FlagEvaluator, caps CapabilityChecker, plug
 	if caps == nil {
 		caps = DenyAllCapabilities{}
 	}
+	requiredCaps := effectiveCapabilities(plugin)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			facilityID := strings.TrimSpace(r.Header.Get("X-Facility-Id"))
-			if facilityID == "" || !eval.IsEnabled(r.Context(), plugin.FlagKey(), facilityID) || !caps.HasCapabilities(r.Context(), facilityID, plugin.RequiredCapabilities()) {
+			if facilityID == "" || !eval.IsEnabled(r.Context(), plugin.FlagKey(), facilityID) || !caps.HasCapabilities(r.Context(), facilityID, requiredCaps) {
 				httpplatform.WriteProblem(
 					w,
 					r,

@@ -16,6 +16,8 @@ func TestEnvGuardBlocksProdURLInNonProd(t *testing.T) {
 		"https://apijkn.bpjs-kesehatan.go.id/vclaim-rest",
 		"https://esign.bsre.bssn.go.id/api/v2/sign/pdf",
 		"https://openapi.bankbjb.co.id/snap/v1.0",
+		"https://penguatan.kemkes.go.id/api",
+		"https://attest.bssn.go.id/api",
 	}
 
 	for _, env := range []string{"development", "staging"} {
@@ -23,6 +25,8 @@ func TestEnvGuardBlocksProdURLInNonProd(t *testing.T) {
 			err := config.ValidateEnvironmentSafety(env, []string{prodURL})
 			require.Error(t, err, "env=%s must reject production url=%s", env, prodURL)
 		}
+		// Reject scheme-less bypasses
+		require.Error(t, config.ValidateEnvironmentSafety(env, []string{"api-satusehat.kemkes.go.id/fhir-r4/v1"}))
 	}
 
 	sandboxURLs := []string{
@@ -30,6 +34,7 @@ func TestEnvGuardBlocksProdURLInNonProd(t *testing.T) {
 		"https://apijkn-dev.bpjs-kesehatan.go.id/vclaim-rest-dev",
 		"https://sandbox-snap.bankbjb.co.id/v1.0",
 		"http://127.0.0.1:9001/mock-bsre",
+		"https://CHANGE_ME_SITB_ENDPOINT",
 	}
 
 	require.NoError(t, config.ValidateEnvironmentSafety("development", sandboxURLs))

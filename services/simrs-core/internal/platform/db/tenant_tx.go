@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -38,7 +39,9 @@ func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, tc TenantContext, fn 
 		return fmt.Errorf("begin tenant tx: %w", err)
 	}
 	defer func() {
-		_ = tx.Rollback(ctx)
+		rbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		_ = tx.Rollback(rbCtx)
 	}()
 
 	actorVal := ""

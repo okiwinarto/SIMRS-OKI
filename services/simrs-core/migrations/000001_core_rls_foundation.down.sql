@@ -4,6 +4,8 @@ DROP POLICY IF EXISTS rls_outbox_facility ON interop_outbox.outbox_events;
 DROP POLICY IF EXISTS rls_facility_and_care_relation ON clinical.clinical_document_versions;
 DROP POLICY IF EXISTS rls_patients_facility ON core.patients;
 
+DROP TRIGGER IF EXISTS trg_immutable_claim_ledger ON audit.claim_optimization_ledger;
+DROP FUNCTION IF EXISTS audit.prevent_ledger_mutation();
 DROP TRIGGER IF EXISTS trg_immutable_clinical_docs ON clinical.clinical_document_versions;
 DROP FUNCTION IF EXISTS clinical.prevent_final_rme_mutation();
 

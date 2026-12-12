@@ -34,7 +34,10 @@ func TestMigrationSQLInvariants(t *testing.T) {
 		"ENTERED_IN_ERROR",
 		"LEGACY_IMPORTED_FINAL",
 		"ERRCODE = '42501'",
+		"IF TG_OP = 'DELETE' THEN",
+		"RETURN OLD;",
 		"trg_immutable_clinical_docs",
+		"trg_immutable_claim_ledger",
 		"READ_ONLY_CLAIM_EVIDENCE",
 	}
 
@@ -218,7 +221,17 @@ func TestImmutableFinalRMETrigger42501(t *testing.T) {
 	require.ErrorAs(t, updErr, &pgErr)
 	require.Equal(t, "42501", pgErr.Code)
 
-	delErr := qt.DeleteClinicalDocumentVersionForTest(ctx, finalDoc.VersionID)
-	require.ErrorAs(t, delErr, &pgErr)
+	// Runtime role simrs_app lacks DELETE privilege (42501 insufficient_privilege), and even owner trigger enforces 42501 on SIGNED_FINAL.
+	_, execDelErr := tx.Exec(ctx, `DELETE FROM clinical.clinical_document_versions WHERE version_id = $1`, finalDoc.VersionID)
+	require.ErrorAs(t, execDelErr, &pgErr)
 	require.Equal(t, "42501", pgErr.Code)
+
+	if adminDSN := os.Getenv("SIMRS_TEST_PG_ADMIN_DSN"); adminDSN != "" {
+		adminPool, admErr := pgxpool.New(ctx, adminDSN)
+		require.NoError(t, admErr)
+		defer adminPool.Close()
+		_, trigDelErr := adminPool.Exec(ctx, `DELETE FROM clinical.clinical_document_versions WHERE version_id = $1`, finalDoc.VersionID)
+		require.ErrorAs(t, trigDelErr, &pgErr)
+		require.Equal(t, "42501", pgErr.Code)
+	}
 }

@@ -84,6 +84,9 @@ BEGIN
         RAISE EXCEPTION 'Pelanggaran Red Line #1 (PMK 24/2022): Catatan RME final imutabel; wajib buat versi Addendum baru.'
             USING ERRCODE = '42501';
     END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
     RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
@@ -136,6 +139,18 @@ CREATE TABLE audit.claim_optimization_ledger_2026_2027
 CREATE TABLE audit.claim_optimization_ledger_default
     PARTITION OF audit.claim_optimization_ledger
     DEFAULT;
+
+CREATE OR REPLACE FUNCTION audit.prevent_ledger_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'Pelanggaran Red Line #15: audit.claim_optimization_ledger bersifat append-only permanen.'
+        USING ERRCODE = '42501';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_immutable_claim_ledger
+    BEFORE UPDATE OR DELETE ON audit.claim_optimization_ledger
+    FOR EACH ROW EXECUTE FUNCTION audit.prevent_ledger_mutation();
 
 -- 4. Multi-Facility & Care-Relation Row-Level Security (ADR-007)
 ALTER TABLE core.patients ENABLE ROW LEVEL SECURITY;
@@ -195,7 +210,7 @@ CREATE POLICY rls_ledger_facility ON audit.claim_optimization_ledger
 GRANT USAGE ON SCHEMA core, clinical, interop_outbox, audit TO simrs_app;
 GRANT SELECT, INSERT, UPDATE ON core.facilities TO simrs_app;
 GRANT SELECT, INSERT, UPDATE ON core.patients TO simrs_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON clinical.clinical_document_versions TO simrs_app;
+GRANT SELECT, INSERT, UPDATE ON clinical.clinical_document_versions TO simrs_app;
 GRANT SELECT, INSERT, UPDATE ON interop_outbox.outbox_events TO simrs_app;
 GRANT SELECT, INSERT ON audit.claim_optimization_ledger TO simrs_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA audit TO simrs_app;

@@ -86,7 +86,7 @@ type fliptBooleanResponse struct {
 
 // IsEnabled calls Flipt /evaluate/v1/boolean; any transport or parse error fails closed to false.
 func (f *FliptHTTPEvaluator) IsEnabled(ctx context.Context, flagKey string, facilityID string) bool {
-	if f == nil || f.endpoint == "" {
+	if f == nil || f.endpoint == "" || strings.TrimSpace(flagKey) == "" || strings.TrimSpace(facilityID) == "" {
 		return false
 	}
 	payload, err := json.Marshal(fliptBooleanRequest{

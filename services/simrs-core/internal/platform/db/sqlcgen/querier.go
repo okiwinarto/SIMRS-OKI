@@ -13,7 +13,6 @@ import (
 type Querier interface {
 	CreateFacility(ctx context.Context, arg CreateFacilityParams) (CoreFacility, error)
 	CreatePatient(ctx context.Context, arg CreatePatientParams) (CreatePatientRow, error)
-	DeleteClinicalDocumentVersionForTest(ctx context.Context, versionID uuid.UUID) error
 	GetFacilityByID(ctx context.Context, facilityID uuid.UUID) (CoreFacility, error)
 	InsertClinicalDocumentVersion(ctx context.Context, arg InsertClinicalDocumentVersionParams) (InsertClinicalDocumentVersionRow, error)
 	ListVisibleClinicalDocumentVersions(ctx context.Context) ([]ListVisibleClinicalDocumentVersionsRow, error)

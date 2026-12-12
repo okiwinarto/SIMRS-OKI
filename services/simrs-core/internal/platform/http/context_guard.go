@@ -11,6 +11,7 @@ import (
 const HeaderContextPatientID = "X-Context-Patient-Id"
 
 // PatientContextGuard blocks cross-tab patient mutations with HTTP 409 Conflict when header != route patient_id.
+// It inspects chi's route tree even when mounted globally via r.Use(...) prior to route matching.
 func PatientContextGuard() func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -19,7 +20,7 @@ func PatientContextGuard() func(http.Handler) http.Handler {
 				return
 			}
 
-			routePatientID := strings.TrimSpace(chi.URLParam(r, "patient_id"))
+			routePatientID := resolveRoutePatientID(r)
 			if routePatientID == "" {
 				next.ServeHTTP(w, r)
 				return
@@ -46,6 +47,21 @@ func PatientContextGuard() func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func resolveRoutePatientID(r *http.Request) string {
+	if direct := strings.TrimSpace(chi.URLParam(r, "patient_id")); direct != "" {
+		return direct
+	}
+	rctx := chi.RouteContext(r.Context())
+	if rctx == nil || rctx.Routes == nil || r.URL == nil {
+		return ""
+	}
+	tmpCtx := chi.NewRouteContext()
+	if !rctx.Routes.Match(tmpCtx, r.Method, r.URL.Path) {
+		return ""
+	}
+	return strings.TrimSpace(tmpCtx.URLParam("patient_id"))
 }
 
 func isMutatingMethod(method string) bool {

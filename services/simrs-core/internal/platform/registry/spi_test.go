@@ -2,6 +2,7 @@ package registry_test
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -99,4 +100,41 @@ func TestDormantModuleBlockedWhenFlagOffOrNoLicense(t *testing.T) {
 	menus := reg.MenusForActor(context.Background(), facID, []string{"ADMIN"})
 	require.Len(t, menus, 1)
 	require.Equal(t, "mod_radiotherapy", menus[0].ModuleID)
+}
+
+type unguardedDialysisStub struct{}
+
+func (unguardedDialysisStub) ID() string                              { return "mod_dialysis" }
+func (unguardedDialysisStub) SchemaName() string                      { return "mod_dialysis" }
+func (unguardedDialysisStub) Migrations() embed.FS                    { return embed.FS{} }
+func (unguardedDialysisStub) FlagKey() string                         { return "mod_dialysis" }
+func (unguardedDialysisStub) RequiredCapabilities() []string          { return nil }
+func (unguardedDialysisStub) Permissions() []registry.PermissionDescriptor { return nil }
+func (unguardedDialysisStub) Menus() []registry.MenuDescriptor        { return nil }
+func (unguardedDialysisStub) FormTemplates() []registry.JSONSchemaTemplate { return nil }
+func (unguardedDialysisStub) EventSubscriptions() []registry.NATSSubscriptionSpec {
+	return nil
+}
+func (unguardedDialysisStub) RegisterHTTP(r chi.Router) {
+	r.Get("/ping", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+}
+
+func TestMandatoryCapabilityCannotBeBypassedByPlugin(t *testing.T) {
+	t.Parallel()
+
+	facID := "0193f100-0000-7000-8000-320900000001"
+	eval := flags.NewStaticEvaluator(map[string]bool{"mod_dialysis": true})
+	reg := registry.NewRegistry(eval, registry.DenyAllCapabilities{})
+	require.NoError(t, reg.Register(unguardedDialysisStub{}))
+
+	r := chi.NewRouter()
+	reg.MountRoutes(r)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/ext/mod_dialysis/ping", nil)
+	req.Header.Set("X-Facility-Id", facID)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusForbidden, rec.Code)
 }

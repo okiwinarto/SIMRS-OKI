@@ -11,12 +11,34 @@ linters:
   settings:
     depguard:
       rules:
-        bounded-contexts:
+        billing-boundary:
           files:
             - "**/internal/modules/billing/**"
           deny:
             - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/clinical/repository"
               desc: "Pelanggaran batas Bounded Context (TDD.md §2.2): gunakan contract interface atau NATS Outbox event."
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/clinical/service"
+              desc: "Pelanggaran batas Bounded Context (TDD.md §2.2): gunakan contract interface atau NATS Outbox event."
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/pharmacy/repository"
+              desc: "Pelanggaran batas Bounded Context (TDD.md §2.2): gunakan contract interface atau NATS Outbox event."
+        clinical-boundary:
+          files:
+            - "**/internal/modules/clinical/**"
+          deny:
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/billing/repository"
+              desc: "Pelanggaran batas Bounded Context (TDD.md §2.2): gunakan contract interface atau NATS Outbox event."
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/billing/service"
+              desc: "Pelanggaran batas Bounded Context (TDD.md §2.2): gunakan contract interface atau NATS Outbox event."
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/casemix/repository"
+              desc: "Pelanggaran batas Bounded Context (TDD.md §2.2): dilarang akses balik dari klinis ke casemix/billing."
+        dormant-module-isolation:
+          files:
+            - "**/internal/modules/mod_*"
+          deny:
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/clinical/repository"
+              desc: "Modul mod_* dilarang mengakses repository klinis langsung (AGENTS.md §4.1)."
+            - pkg: "github.com/rsd-sidawangi/simrs-core/internal/modules/billing/repository"
+              desc: "Modul mod_* dilarang mengakses repository billing langsung (AGENTS.md §4.1)."
 
 run:
   timeout: 3m

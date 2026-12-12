@@ -12,16 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteClinicalDocumentVersionForTest = `-- name: DeleteClinicalDocumentVersionForTest :exec
-DELETE FROM clinical.clinical_document_versions
-WHERE version_id = $1
-`
-
-func (q *Queries) DeleteClinicalDocumentVersionForTest(ctx context.Context, versionID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deleteClinicalDocumentVersionForTest, versionID)
-	return err
-}
-
 const insertClinicalDocumentVersion = `-- name: InsertClinicalDocumentVersion :one
 INSERT INTO clinical.clinical_document_versions (
     facility_id,
