@@ -14,8 +14,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/mod_stub_dormant"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/config"
+	"github.com/rsd-sidawangi/simrs-core/internal/platform/flags"
 	httpplatform "github.com/rsd-sidawangi/simrs-core/internal/platform/http"
+	"github.com/rsd-sidawangi/simrs-core/internal/platform/registry"
 )
 
 func main() {
@@ -42,7 +45,7 @@ func main() {
 		addr = ":8080"
 	}
 
-	r := buildRouter(simrsEnv)
+	r := buildRouter(simrsEnv, logger)
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           r,
@@ -75,7 +78,7 @@ func singleLine(s string) string {
 	return strings.NewReplacer("\r", "", "\n", "").Replace(s)
 }
 
-func buildRouter(simrsEnv string) http.Handler {
+func buildRouter(simrsEnv string, logger *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	idempStore := httpplatform.NewInMemoryIdempotencyStore()
 	r.Use(httpplatform.PatientContextGuard())
@@ -94,6 +97,27 @@ func buildRouter(simrsEnv string) http.Handler {
 			"env":    simrsEnv,
 		})
 	})
+
+	var eval flags.FlagEvaluator = flags.NewStaticEvaluator(nil)
+	if fliptURL := strings.TrimSpace(os.Getenv("FLIPT_URL")); fliptURL != "" {
+		if fliptEval, err := flags.NewFliptHTTPEvaluator(fliptURL); err != nil {
+			logger.Warn("flipt evaluator disabled; failing closed", "error", singleLine(err.Error()))
+		} else {
+			eval = fliptEval
+		}
+	}
+
+	extRegistry := registry.NewRegistry(eval, registry.DenyAllCapabilities{})
+	for _, stub := range []registry.ModulePlugin{
+		mod_stub_dormant.NewRadiotherapyStubPlugin(),
+		mod_stub_dormant.NewMCUStubPlugin(),
+	} {
+		if err := extRegistry.Register(stub); err != nil {
+			logger.Error("extension SPI registration failed", "module", stub.ID(), "error", singleLine(err.Error()))
+			os.Exit(1)
+		}
+	}
+	extRegistry.MountRoutes(r)
 
 	return r
 }
