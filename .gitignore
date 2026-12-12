@@ -1,0 +1,110 @@
+# ==============================================================================
+# .gitignore — Mega Project SIMRS UOBK RSD Sidawangi Provinsi Jawa Barat
+# Perlindungan Ketat Anti-Kebocoran Rahasia, PHI/RME & Artefak Build
+# ==============================================================================
+
+# 1. Environment Variables & Local Secrets (NEVER COMMIT)
+.env
+.env.*
+!.env.example
+*.env.local
+.secrets/
+secrets/
+
+# 2. Certificates, Keys, HSM & BSrE / SNAP BI / E-Klaim Credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.crt
+*.der
+*.csr
+*.jks
+*.keystore
+*.truststore
+id_rsa*
+id_ed25519*
+*service-account*.json
+*credentials*.json
+*secret*.json
+*secret*.yaml
+*secret*.yml
+kubeconfig*
+openbao-unseal*
+
+# 3. Protected Health Information (PHI), DICOM & Database Dumps (Zero PHI in Git!)
+*.dcm
+*.dicom
+*.hl7
+*.edf
+*.sql
+*.sql.gz
+*.sql.zst
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+*.db
+exports/
+patient-exports/
+migration-staging/
+
+# 4. Dependencies & Build Artifacts (Go, Node/React/Next, Flutter, Python)
+bin/
+dist/
+build/
+out/
+obj/
+target/
+vendor/
+node_modules/
+.next/
+.vite/
+.turbo/
+.svelte-kit/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+
+# Flutter / Mobile
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+mobile/**/.android/
+mobile/**/ios/Pods/
+*.apk
+*.aab
+*.ipa
+
+# 5. Logs, Observability & OS / IDE Noise
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-error.log*
+tmp/
+temp/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
