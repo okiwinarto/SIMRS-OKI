@@ -1,7 +1,7 @@
 # Master Implementation Plan (P01–P18) — Mega Project SIMRS UOBK RSD Sidawangi
 
 > **Pendekatan Rekayasa:** **Spec-Driven Agentic Engineering (Antigravity 100%)** berbasis [`AGENTS.md`](../../AGENTS.md), [`FRD.md`](../product/FRD.md), [`ARCHITECTURE.md`](../../ARCHITECTURE.md), [`DATA-MODEL.md`](../architecture/DATA-MODEL.md), [`API-SPEC.md`](../architecture/API-SPEC.md), [`TDD.md`](../architecture/TDD.md), dan [`DESIGN.md`](../../DESIGN.md).  
-> **Versi Rencana:** `v1.1.0-plans` | **Basis Blueprint:** `v1.0.0-blueprint` | **Tanggal:** 12 Desember 2026
+> **Versi Rencana:** `v1.1.1-plans` | **Basis Blueprint:** `v1.0.0-blueprint` | **Tanggal:** 12 Desember 2026
 
 ---
 
@@ -58,7 +58,7 @@ flowchart TD
 
 | Bagian | Judul & Fokus Modul | Cakupan `FR` / `WBS` | Target Direktori / Layanan | Prasyarat | Keluaran Teruji Mandiri & Gerbang Verifikasi |
 | :---: | :--- | :--- | :--- | :--- | :--- |
-| **[`P01`](P01-monorepo-core-foundation.md)** | **Monorepo, Sandbox Dev, PG 18 RLS, Imutabilitas RME & SPI** | `WBS-0.1`, `WBS-1.1` *(fondasi)*, `ADR-002/005/006/007/012` | `services/simrs-core`, `deploy/dev/`, `go.work`, `pnpm-workspace.yaml` | — | Migrasi `PG 18` + `FORCE ROW LEVEL SECURITY` (`facility_id`), trigger anti-ubah RME final (`SQLSTATE 42501`), `WithTenantTx`, RFC 9457, `X-Context-Patient-Id` `409`, `Idempotency-Key`, & SPI 29 modul `dormant OFF`. **Gate:** `go test ./... -race`, `golangci-lint`, `govulncheck`. |
+| **[`P01`](P01-monorepo-core-foundation.md)** | **Monorepo, Isolasi Dev/Staging/Prod, PG 18 RLS, Imutabilitas RME & SPI** | `WBS-0.1`, `WBS-1.1` *(fondasi)*, `ADR-002/005/006/007/012` | `services/simrs-core`, `deploy/environments/{dev,staging,prod-single}/`, `go.work`, `pnpm-workspace.yaml` | — | Migrasi `PG 18` + `FORCE ROW LEVEL SECURITY` (`facility_id`), trigger anti-ubah RME final (`SQLSTATE 42501`), `WithTenantTx`, `EnvGuard`, RFC 9457, `X-Context-Patient-Id` `409`, `Idempotency-Key`, & SPI 29 modul `dormant OFF`. **Gate:** `go test ./... -race`, `golangci-lint`, `govulncheck`. |
 | **[`P02`](P02-design-system-and-rme-shell.md)** | **Design System, Night-Shift `#0F172A`, RME Shell & OPFS Offline** | `FR-021`, `FR-024`, `WBS-1.2`, `ADR-011` | `packages/design-tokens`, `apps/simrs-desk` | `P01` | Tokens CSS & Tailwind `4.3.5` (Daylight + Night-Shift `#0F172A`, *Deep Pulmonary Teal*, *Tall Man Lettering*), `PatientContextBannerLock` `64px` (`409` modal), `Ctrl+K`, OPFS terenkripsi WebCrypto `AES-256-GCM` + `120–180s` *idle lock*, & panel `ClinicalEvidenceChips` bebas nominal rupiah. **Gate:** `pnpm lint/typecheck/test/build/audit`. |
 | **`P03`** | **Zero Trust IAM, FIDO2/NFC, DS4P, BTG & Credential Gate** | `FR-022`, `FR-032` *(DS4P)*, `FR-120` *(Credential Gate)*, `WBS-1.1` | `services/simrs-core/internal/modules/core/iam`, `deploy/keycloak`, `cerbos/` | `P01` | Integrasi OIDC `Keycloak 26.8.2`, PDP `Cerbos/OPA` (RBAC+ABAC+ReBAC+DS4P `N/R/V`), peran `READ_ONLY_CLAIM_EVIDENCE`, alur *Break-the-Glass* (30–60 mnt + alert DPO), serta blokir otomatis CPOE/TTE saat STR/SIP/RKK kedaluwarsa. **Gate:** Uji negatif BOLA/RBAC & token kedaluwarsa. |
 | **`P04`** | **EMPI Check-Digit, Antrean Antrol 1–7, & Bed Management KRIS** | `FR-001`–`FR-012`, `WBS-1.3` | `services/simrs-core/internal/modules/core`, `apps/simrs-desk/src/features/front-office` | `P02`, `P03` | `NoRM` Damm/Luhn, Blind Index `NIK` HMAC-SHA256 + `Typesense 30.2` (`<15ms`), Mr. X + merge/unmerge lineage, Antrol Task ID 1–7 monotonic Guard + Valkey slot lock, 12 kriteria KRIS, kunci keras kohort `tb_ro_active`, & `General Consent` PDF/A-3. **Gate:** Uji konkurensi slot Valkey & blokir kohort TB-RO. |
@@ -121,3 +121,17 @@ Walau **100% kode sumber, skema DB, UI, infrastruktur-sebagai-kode (Helm/Docker)
 | **3. Pengadaan & Instalasi Fisik Infrastruktur HA + Periferal** (4 server Proxmox/Ceph, NGFW, Switch 8 VLAN, AP Wi-Fi 6E/7, `LTO-9`, *Warm DR PDN/Jabar*, Tablet Flutter, ZPL, NFC, FRISTA, sensor tekanan negatif TB-RO) | `P08`, `P12` | Menyediakan skrip verifikasi `check-toolchain`, manifes IaC Proxmox/Talos/Cilium/CNPG, & dokumentasi runbook `deploy/`. |
 | **4. Verifikasi Fisik Alat Medis & Bank Nyata** (uji sambung kabel/LIS nyata ke GeneXpert/Hematologi/CT/Bronkoskopi/EDC Bank BJB + cek lisensi MWL/ASTM bawaan vendor alat) | `P08` (`P14` untuk SDC/EDC) | Membangun simulator ASTM/HL7/DICOM/ECR dan menyediakan antarmuka diagnostik pembaca paket mentah saat dihubungkan ke alat asli. |
 | **5. UAT Klinis, Pelatihan SDM, *Parallel Run 14–30 Hari* & VAPT Independen** (DPJP, perawat BCMA, apoteker, koder Casemix, auditor VAPT eksternal) | **Gate 1A & Gate 1B** (`P12`) | Menghasilkan skenario uji UAT, *Diff Checker* otomatis harian selama *Parallel Run*, dan menambal seluruh temuan audit VAPT/UAT. |
+
+---
+
+## 6. Pemisahan Lingkungan (`Dev` / `Staging` / `Prod`) & Kesiapan 1–2 Server Eksisting
+
+Mengacu pada [`INFRA-DEPLOYMENT-RUNBOOK.md` Bab 8](../ops/INFRA-DEPLOYMENT-RUNBOOK.md#8-profil-pragmatis-server-eksisting-12-node-evolusi-jaringan-bertahap--isolasi-dev--staging--prod), `P01`–`P18` dirancang agar **pengembangan fitur baru di masa depan tidak pernah menyentuh lingkungan produksi**:
+
+1. **Struktur Direktori Terpisah (`deploy/environments/`):**
+   - `deploy/environments/dev/` (`SIMRS_ENV=development`): Sandbox Docker lokal untuk coding harian (`simrs_dev`, 100% data dummy, *mock bridging* lokal).
+   - `deploy/environments/staging/` (`SIMRS_ENV=staging`): Server/VM uji pra-rilis (`simrs_staging`, OpenBao terpisah, endpoint resmi *sandbox* Kemenkes/BPJS/BJB, & tempat UAT klinisi/koder).
+   - `deploy/environments/prod-single/`, `prod-2node/`, & `prod-ha-k8s/` (`SIMRS_ENV=production`): Menjalankan **container image yang sama persis** secara bertahap mulai dari **1 server eksisting (`32–64 GB` RAM, tanpa Ceph)** atau **2 server eksisting (*Active-Standby + QDevice* atau *Split Fisik Prod vs Staging/Dev*)** hingga **4-Node Proxmox + Ceph + Talos (`ADR-008`)** tanpa satu baris pun perubahan kode aplikasi.
+2. **Alur Promosi Git & Anti-Kecelakaan:**
+   - Pengembangan dilakukan di cabang `feat/*` (`development`) $\rightarrow$ digabung ke `release/*` untuk dibangun menjadi image bertag digest di **Harbor** lalu diuji di `staging` $\rightarrow$ hanya setelah lulus seluruh CI Gate & UAT, server `production` menarik image bertag SemVer `vX.Y.Z` (*zero build* di server produksi!).
+   - **`ValidateEnvironmentSafety` (`P01`)** memblokir *startup* Go bila `SIMRS_ENV != "production"` tetapi mengarah ke endpoint produksi nasional, sementara **`<EnvironmentRibbon />` (`P02`)** menampilkan pita kuning `[DEV — DATA DUMMY]` / biru `[STAGING / UAT — BUKAN PRODUKSI]` di UI klinis.

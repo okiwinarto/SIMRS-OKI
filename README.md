@@ -1,6 +1,6 @@
 # Mega Project SIMRS — UOBK RSD Sidawangi Provinsi Jawa Barat
 
-**Versi Proyek:** `v1.1.0-plans` *(Cetak Biru `v1.0.0-blueprint` + Rencana Implementasi Modular 18 Bagian `P01–P18`)*  
+**Versi Proyek:** `v1.1.1-plans` *(Cetak Biru + Rencana 18 Bagian + Profil 1–2 Server Eksisting & Isolasi Dev/Staging/Prod)*  
 **Target Institusi:** UOBK Rumah Sakit Daerah (RSD) Sidawangi Provinsi Jawa Barat (Kabupaten Cirebon)  
 **Horizon Arsitektur:** 2026–2036+ (>10 Tahun) & Retensi Arsip RME ≥25 Tahun (2026–2051+)  
 **Kepemilikan Kode Sumber:** 100% Milik UOBK RSD Sidawangi / Pemerintah Provinsi Jawa Barat (**ADR-006**)
@@ -54,7 +54,7 @@ Versi **`v1.0.0-blueprint`** mengunci hasil riset mendalam 3 gelombang (`docs/re
 | :--- | :--- |
 | [`docs/governance/SECURITY-COMPLIANCE.md`](docs/governance/SECURITY-COMPLIANCE.md) | Matriks regulasi 2026–2051+, **15 Hard Red Lines (`RL-01`–`RL-15`)**, `ROPA-01`–`11`, gerbang wajib DPIA (`DPIA-GATE-01`–`04`), IAM/BTG, 8 VLAN, & playbook insiden $\le 72$ jam. |
 | [`docs/qa/TEST-STRATEGY.md`](docs/qa/TEST-STRATEGY.md) | Strategi QA lintas stack, **Golden Test Suite Klaim (`GC-01`–`GC-06`)**, uji negatif anti-upcoding, tes kontrak sandbox, uji ETL/Parallel Run, k6, Chaos, & VAPT. |
-| [`docs/ops/INFRA-DEPLOYMENT-RUNBOOK.md`](docs/ops/INFRA-DEPLOYMENT-RUNBOOK.md) | Runbook infrastruktur HA Proxmox/Ceph/Talos/CNPG, 8 VLAN, isolasi `ns-eklaim-grouper`, BoM Wave 1–2, SOP DR PDN/LTO-9, & *cutover Parallel Run*. |
+| [`docs/ops/INFRA-DEPLOYMENT-RUNBOOK.md`](docs/ops/INFRA-DEPLOYMENT-RUNBOOK.md) | Runbook infrastruktur HA Proxmox/Ceph/Talos/CNPG, 8 VLAN, profil pragmatis **1–2 server eksisting**, evolusi jaringan 3 level, isolasi **Dev/Staging/Prod**, & *cutover Parallel Run*. |
 
 ### 5. Landasan Dossier Riset Gelombang 1–3 (`docs/research/`)
 | Kode | Dokumen | Fokus Domain |
@@ -75,13 +75,13 @@ Versi **`v1.0.0-blueprint`** mengunci hasil riset mendalam 3 gelombang (`docs/re
 | Berkas | Cakupan & Fungsi Eksekusi |
 | :--- | :--- |
 | [`docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md`](docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md) | Pemecahan pembangunan SIMRS menjadi **18 Bagian Terisolasi (`P01`–`P18`)**, grafik dependensi & jalur paralel, playbook eksekusi 100% Antigravity (*Just-in-Time Micro-Plans* + TDD + CI Gates), cek *toolchain* Windows, & matriks gerbang non-kode RS. |
-| [`docs/plans/P01-monorepo-core-foundation.md`](docs/plans/P01-monorepo-core-foundation.md) | Rencana TDD 5 Task siap eksekusi untuk `P01`: workspace Go/pnpm/`sqlc`/`golangci-lint` (`depguard`), sandbox Docker dev (`PG 18`, `Valkey`, `NATS`, `Flipt` 29 `mod_*` OFF), migrasi PG 18 `FORCE RLS` + trigger `42501`, `WithTenantTx` + RFC 9457 + `409` + Idempotency, & Extension SPI. |
-| [`docs/plans/P02-design-system-and-rme-shell.md`](docs/plans/P02-design-system-and-rme-shell.md) | Rencana TDD 5 Task siap eksekusi untuk `P02`: `@simrs/design-tokens` (Daylight + Night-Shift `#0F172A`, *Deep Pulmonary Teal*, WCAG 2.2 AA, *Tall Man* LASA), `apps/simrs-desk` (`React 19.3`, `Tailwind 4.3.5`, `Alt+N`), `PatientContextBannerLock` `64px` (`HTTP 409`), `Offline-First OPFS` WebCrypto (`120–180s` *idle lock*), & 3-column shell + *Evidence Chips* bebas rupiah. |
+| [`docs/plans/P01-monorepo-core-foundation.md`](docs/plans/P01-monorepo-core-foundation.md) | Rencana TDD 5 Task siap eksekusi untuk `P01`: workspace Go/pnpm/`sqlc`/`golangci-lint`, pemisahan topologi `deploy/environments/{dev,staging,prod-single}/`, migrasi PG 18 `FORCE RLS` + trigger `42501`, `WithTenantTx` + `EnvGuard` + `409` + Idempotency, & Extension SPI. |
+| [`docs/plans/P02-design-system-and-rme-shell.md`](docs/plans/P02-design-system-and-rme-shell.md) | Rencana TDD 5 Task siap eksekusi untuk `P02`: `@simrs/design-tokens` (Daylight + Night-Shift `#0F172A`, *Deep Pulmonary Teal*, WCAG 2.2 AA, *Tall Man* LASA), `apps/simrs-desk` (`React 19.3`, `Tailwind 4.3.5`, `Alt+N`, `EnvironmentRibbon`), `PatientContextBannerLock` `64px` (`HTTP 409`), `Offline-First OPFS` WebCrypto (`120–180s` *idle lock*), & 3-column shell + *Evidence Chips* bebas rupiah. |
 
 ---
 
 ## Tata Kelola Git & Langkah Awal Menuju Wave 1 MVP
 
-- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola dengan kontrol versi Git (`v1.0.0-blueprint` $\rightarrow$ **`v1.1.0-plans`**). Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
+- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola dengan kontrol versi Git (`v1.0.0-blueprint` $\rightarrow$ `v1.1.0-plans` $\rightarrow$ **`v1.1.1-plans`**). Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
 - **Konfigurasi Lingkungan:** Salin `.env.example` menjadi `.env` hanya untuk lingkungan pengembangan lokal (*sandbox* tanpa data pasien nyata/PHI) dan gunakan **OpenBao `v2.7.3`** untuk seluruh rahasia lingkungan uji terintegrasi dan produksi.
 - **Tahap Berikutnya:** Mulai eksekusi **`P01`** sesuai [`docs/plans/P01-monorepo-core-foundation.md`](docs/plans/P01-monorepo-core-foundation.md) (*check toolchain* Windows, inisialisasi workspace, sandbox Docker dev, migrasi `PG 18 + FORCE RLS`, `WithTenantTx`, & Extension SPI).

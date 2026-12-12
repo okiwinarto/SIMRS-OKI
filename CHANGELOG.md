@@ -2,6 +2,17 @@
 
 Semua perubahan penting pada proyek **Mega Project SIMRS UOBK RSD Sidawangi Provinsi Jawa Barat** didokumentasikan di berkas ini dengan standar Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [v1.1.1-plans] - 2026-12-12
+
+### Added
+- **Profil Pragmatis Server Eksisting (1–2 Node), Evolusi Jaringan 3 Level & Isolasi Lingkungan `Dev / Staging / Prod`:**
+  - `docs/ops/INFRA-DEPLOYMENT-RUNBOOK.md` *(Bab 8)*: Menambahkan **Profil A (1 Server Eksisting `32–64 GB` RAM tanpa Ceph — ZFS/RAID lokal + `pgBackRest`/NAS/DR)**, **Profil B (2 Server Eksisting: Pola B1 *Active-Standby + QDevice* vs Pola B2 *Split Fisik Prod & Non-Prod*)**, peta evolusi jaringan bertahap (**Level 1 *Flat LAN* + Host Firewall/Loopback** $\rightarrow$ **Level 2 `3–4 VLAN`** $\rightarrow$ **Level 3 `8 VLAN` penuh pra-PCI-DSS `VLAN-55`**), serta matriks pemisahan mutlak **`development` vs `staging` vs `production`**.
+  - `docs/plans/P01-monorepo-core-foundation.md`: Memisahkan `deploy/environments/{dev,staging,prod-single}/` pada Task 2 dan menambahkan **`ValidateEnvironmentSafety` (`env_guard.go`)** di Task 4 untuk memblokir *startup* non-produksi yang mengarah ke endpoint produksi nasional.
+  - `docs/plans/P02-design-system-and-rme-shell.md`: Menambahkan komponen **`<EnvironmentRibbon />`** di Task 2 (`DEV — DATA DUMMY` / `STAGING / UAT — BUKAN PRODUKSI`, kosong di produksi) guna mencegah salah lingkungan oleh pengguna.
+
+### Changed
+- Memperbarui `docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md` *(Bab 6)*, `README.md`, dan `CHANGELOG.md` ke versi **`v1.1.1-plans`**.
+
 ## [v1.1.0-plans] - 2026-12-12
 
 ### Added

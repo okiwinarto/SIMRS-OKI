@@ -86,6 +86,7 @@ git commit -m "feat(design-tokens): add Daylight and Night-Shift #0F172A tokens,
 - Create: `apps/simrs-desk/index.html`
 - Create: `apps/simrs-desk/src/styles/app.css`
 - Create: `apps/simrs-desk/src/theme/ThemeProvider.tsx`
+- Create: `apps/simrs-desk/src/components/EnvironmentRibbon.tsx`
 - Create: `apps/simrs-desk/src/App.tsx`
 - Test: `apps/simrs-desk/src/theme/ThemeProvider.test.tsx`
 
@@ -94,22 +95,24 @@ git commit -m "feat(design-tokens): add Daylight and Night-Shift #0F172A tokens,
 - Produces:
   - `export type ClinicalThemeMode = 'daylight' | 'night-shift'`
   - `export function useClinicalTheme(): { mode: ClinicalThemeMode; toggleTheme: () => void }`
+  - `<EnvironmentRibbon env={...} />` *(merender banner tipis tetap `DEV — DATA DUMMY` atau `STAGING / UAT — BUKAN PRODUKSI`; merender `null` saat `production`)*
 
 - [ ] **Step 1: Tulis failing test `ThemeProvider.test.tsx`**
 
 Verifikasi:
 1. Nilai awal `document.documentElement.getAttribute('data-theme')` adalah `'daylight'` (atau mengikuti preferensi unit IGD `'night-shift'`).
 2. Menekan pintasan `Alt + n` mengubah `data-theme` instan antara `'daylight'` $\leftrightarrow$ `'night-shift'` tanpa reload halaman.
-3. Skrip uji statis (memindai seluruh `.tsx`/`.css` di `apps/simrs-desk/src`) memverifikasi **nol pemakaian** kelas AI-slop terlarang (`bg-gradient-`, `from-purple-`, `to-cyan-`, `backdrop-blur`, `shadow-[0_0_`) dan emoji dekoratif.
+3. `<EnvironmentRibbon env="development" />` menampilkan `DEV — DATA DUMMY`, `env="staging"` menampilkan `STAGING / UAT — BUKAN PRODUKSI`, dan `env="production"` merender kosong (`null`).
+4. Skrip uji statis (memindai seluruh `.tsx`/`.css` di `apps/simrs-desk/src`) memverifikasi **nol pemakaian** kelas AI-slop terlarang (`bg-gradient-`, `from-purple-`, `to-cyan-`, `backdrop-blur`, `shadow-[0_0_`) dan emoji dekoratif.
 
 - [ ] **Step 2: Jalankan test & pastikan gagal**
 
 Run: `pnpm --filter simrs-desk test`
 Expected: FAIL (`simrs-desk` belum terpasang).
 
-- [ ] **Step 3: Buat scaffold `apps/simrs-desk` (`React 19.3`, `Vite 8.4`, `Tailwind CSS 4.3.5`, TypeScript strict) & `ThemeProvider.tsx`**
+- [ ] **Step 3: Buat scaffold `apps/simrs-desk` (`React 19.3`, `Vite 8.4`, `Tailwind CSS 4.3.5`, TypeScript strict), `ThemeProvider.tsx`, dan `EnvironmentRibbon.tsx`**
 
-Cek kompatibilitas versi stabil terbaru `@tailwindcss/vite`, `@tanstack/react-router`, `@tanstack/react-query`, `react-hook-form`, `zod`, dan `vitest` saat instalasi (gunakan `pnpm install` dengan izin jaringan yang sesuai di Windows). Konfigurasikan `tsconfig.json` dengan `"strict": true, "noUncheckedIndexedAccess": true`.
+Cek kompatibilitas versi stabil terbaru `@tailwindcss/vite`, `@tanstack/react-router`, `@tanstack/react-query`, `react-hook-form`, `zod`, dan `vitest` saat instalasi (gunakan `pnpm install` dengan izin jaringan yang sesuai di Windows). Konfigurasikan `tsconfig.json` dengan `"strict": true, "noUncheckedIndexedAccess": true`, dan pasang `EnvironmentRibbon` membaca `import.meta.env.VITE_SIMRS_ENV`.
 
 - [ ] **Step 4: Jalankan test, typecheck, & lint**
 

@@ -182,3 +182,50 @@ Mengacu keputusan terkunci **ADR-009 (*Full Historical ETL Migration + Parallel 
 - **Prosedur *Rollback* Darurat (Bila Ditemukan Bug P0 Klinis/Billing dalam 0–48 Jam Pertama):**
   1. Keputusan *rollback* diketok bersama oleh Direktur RS + Ka. Instalasi IGD/Yanmed + Ka. Unit IT (tidak boleh dilakukan sepihak oleh satu unit).
   2. Sebelum mengalihkan pengguna kembali ke sistem lama atau *Downtime Mode*, **kunci mode baca-saja** pada SIMRS baru dan jalankan skrip **`export-delta-post-cutover`** untuk mengekspor seluruh transaksi baru (`created_at >= cutover_ts`: pendaftaran IGD baru, CPPT, e-Resep, mutasi stok, dan kuitansi kasir) agar **tidak ada satu pun data pasien IGD/Ranap/TB-RO yang hilang**, lalu sinkronkan delta tersebut ke sistem fallback/formulir rekonsiliasi sebelum sistem baru diperbaiki di lingkungan staging.
+
+
+---
+
+## 8. Profil Pragmatis Server Eksisting (1–2 Node), Evolusi Jaringan Bertahap & Isolasi Dev / Staging / Prod
+
+Bagian ini menegaskan jalur realistis bagi UOBK RSD Sidawangi apabila pengadaan **4-Node Proxmox HA + Ceph (`ADR-008`)** maupun penataan **8 VLAN penuh** dilakukan secara bertahap mengikuti kondisi server eksisting dan ketersediaan anggaran BLUD/APBD. Seluruh profil memakai **image kontainer OCI, biner `Go 1.27.5`, dan skema PostgreSQL 18 yang 100% identik** sehingga peningkatan skala ke klaster HA penuh tidak memerlukan penulisan ulang kode aplikasi.
+
+### 8.1 Profil Perangkat Keras Bertahap (1 Server & 2 Server vs 4-Node Ideal)
+
+| Profil Deployment | Spesifikasi Minimum Praktis | Topologi Runtime & Penyimpanan | Kompromi Jujur & Kontrol Mitigasi Wajib |
+| :--- | :--- | :--- | :--- |
+| **Profil A — 1 Server Eksisting** *(Starter Wave 1 MVP)* | **1 Server:** `8–16` vCPU/Core, **`32–64 GB` RAM ECC**, SSD/NVMe RAID-1/10 (atau ZFS Mirror) min. `2–4 TB` + HDD/NAS cadangan | **Docker Compose Produksi** (atau **K3s *Single-Node***), **TANPA Ceph**! DB PostgreSQL 18 berjalan di ZFS/RAID lokal; S3 objek PDF/PACS memakai **SeaweedFS *single-node*** + retensi *append-only*. Layanan Wave 2–4 berat (`ClickHouse`, node GPU AI) **dinonaktifkan**; RAM Wave 1 inti terpakai **`~16–24 GB`**. | **Kompromi:** Belum *zero-downtime hardware failover* (bila 1 motherboard/PSU rusak, layanan berhenti sampai pulih).<br>**Mitigasi Wajib:** UPS online + genset RS, RAID-1/10 untuk disk, **`pgBackRest` / `Barman` WAL kontinu** (`<= 60` dtk) ke NAS terpisah / HDD eksternal terenkripsi / *Warm DR* Diskominfo Jabar. |
+| **Profil B — 2 Server Eksisting** *(Pola B1: HA + QDevice vs Pola B2: Split Prod/Non-Prod)* | **2 Server:** masing-masing `16+` Core, **`64+ GB` RAM ECC**, NVMe + HDD lokal (`ZFS`), koneksi `10GbE` antarnode | • **Pola B1 (*Prioritas Ketersediaan Layanan*):** Server 1 = Primary Prod; Server 2 = Standby Prod (**PostgreSQL Streaming Replication** sinkron/asinkron + Proxmox HA memakai 1 ***QDevice* ringan** di mini-PC/VM Diskominfo sebagai pemecah kuorum, **tanpa Ceph** — pakai ZFS replication). `Dev/Staging` di VM/PC dev terpisah.<br>• **Pola B2 (*Isolasi Fisik Total Prod vs Non-Prod*):** Server 1 = **100% Production**; Server 2 = **Staging/UAT + Development** + Target *Pull-Backup* & Standby cadangan darurat. | **Pola B1:** Mampu *auto-failover* 1 server mati berkat *QDevice* (tanpa *split-brain*), namun *dev/staging* harus ditaruh di luar 2 node prod.<br>**Pola B2:** Nol gangguan *development* terhadap produksi (`blast radius = 0`), namun failover ke Server 2 bersifat semi-manual apabila Server 1 bermasalah. |
+| **Profil C — Target Ideal 4-Node (`ADR-008` Penuh)** | **4 Server Enterprise 2U** (BoM Bab 4: 256 Cores, 1,5–2 TB RAM total, 25GbE) | **Proxmox VE `9.3` + Native Ceph `20.2` + Talos/RKE2 + CloudNativePG `1.31.0`** + *Warm DR* + `LTO-9` *Air-Gapped*. | Target akhir jangka panjang (*RTO `< 30` dtk, `RPO = 0`*). Migrasi dari Profil A/B cukup mengganti direktori manifes di `deploy/environments/` tanpa mengubah kode aplikasi. |
+
+> **Catatan Konsumsi Memori Wave 1 pada Server Terbatas:** Pada Profil A (`32–64 GB` RAM), konfigurasi awal menampung `PostgreSQL 18` (~`4–8 GB`), `simrs-core` + `interop-hub` + `doc-signer-service` (~`1–2 GB`), `Orthanc PACS` + `SeaweedFS` (~`2–4 GB`), `Valkey + NATS + Typesense` (~`2–3 GB`), `Keycloak + OpenBao + Flipt` (~`2–3 GB`), `ns-eklaim-grouper` (~`1–2 GB`), serta observability ringan (`~2 GB`) = total **`~14–22 GB`**, menyisakan ruang aman OS/ZFS ARC.
+
+---
+
+### 8.2 Evolusi Segmentasi Jaringan Bertahap (3 Level — Mulai dari LAN Eksisting)
+
+Jika infrastruktur *managed switch* / NGFW di RS belum siap membentuk **8 VLAN sekaligus**, pengamanan jaringan ditahapkan melalui 3 level tanpa mengorbankan privasi pasien:
+
+| Level Evolusi | Kondisi Jaringan RS | Kontrol Pengamanan Wajib agar Tetap Aman & Patuh UU PDP |
+| :--- | :--- | :--- |
+| **Level 1 — LAN Datar (*Flat LAN* Eksisting)** | Belum ada *VLAN tagging* penuh pada switch eksisting RS. | 1. **Host-Based Firewall (`ufw` / `nftables` / Proxmox FW) di Server:** Hanya membuka port **`443/TCP` (HTTPS via Reverse Proxy)** ke LAN rumah sakit.<br>2. **Ikat Internal (*Loopback / Private Bridge*):** Port `PostgreSQL (5432)`, `Valkey (6379)`, `NATS (4222)`, `OpenBao (8200)`, dan `ns-eklaim-grouper` **dikunci ketat pada `127.0.0.1` atau jaringan bridge Docker internal** (mustahil diakses dari PC poli/kasir).<br>3. **Allowlist IP IoMT:** Port `DICOM/ASTM/HL7` (`Orthanc`/`iomt-device-gateway`) hanya dibuka untuk daftar **IP statis spesifik** mesin Lab/Radiologi.<br>4. **Wi-Fi Tamu Terpisah Fisik:** Pakai SSID/router terpisah berfitur ***AP Client Isolation*** tanpa rute ke IP server SIMRS. |
+| **Level 2 — Segmentasi Awal (`3–4 VLAN` Transisi)** | Switch L2/L3 mulai dikonfigurasi parsial per gedung/fungsi. | Pisahkan minimal 4 zona: **(1) Server Core**, **(2) Workstation Klinis & Back-Office**, **(3) IoMT & Alat Medis** (*blokir total akses internet keluar*), dan **(4) Tamu/Publik**. |
+| **Level 3 — Segmentasi Target (`8 VLAN`: `VLAN-10` s.d. `VLAN-70` & `VLAN-55`)** | Pengadaan switch core & NGFW Wave 1/2 selesai. | Menerapkan matriks lengkap 8 VLAN Bab 3.1. **Wajib tuntas** khususnya untuk mengaktifkan **`VLAN-55` (`ECR-to-EDC`)** sebelum memasuki kepatuhan **PCI-DSS v4.0.1** di Wave 2 (`ADR-004`). |
+
+---
+
+### 8.3 Isolasi Mutlak 3 Lingkungan: `Development` vs `Staging / UAT` vs `Production`
+
+Untuk menjamin penambahan fitur atau eksperimen baru tidak pernah merusak data pasien nyata maupun mengganggu pelayanan IGD/Kasir, kode, basis data, rahasia, dan kredensial bridging **wajib terpisah total** lintas tiga lingkungan (`deploy/environments/`):
+
+| Dimensi Pemisahan | `development` (Pengembangan Harian) | `staging` (Pra-Rilis, UAT & Uji Regresi) | `production` (Pelayanan RS 24/7) |
+| :--- | :--- | :--- | :--- |
+| **Direktori Konfigurasi** | `deploy/environments/dev/` (workstation developer / VM dev) | `deploy/environments/staging/` (VM terpisah atau Server 2 pada Pola B2) | `deploy/environments/{prod-single,prod-2node,prod-ha-k8s}/` |
+| **Nilai `SIMRS_ENV`** | `development` | `staging` | `production` |
+| **Database & Storage** | DB `simrs_dev` lokal + bucket lokal + **100% data pasien sintetis/dummy** | DB `simrs_staging` terisolasi + data anonim/sintetis uji UAT (*zero* PHI riil kecuali skema ter-pseudonimisasi terkontrol) | DB `simrs_prod` (**WORM S3 + Backup `3-2-1-1-0`**) berisi RME sah |
+| **Kredensial & OpenBao** | Token dev lokal; dilarang menyimpan kunci produksi di workstation | OpenBao staging terpisah + sertifikat uji | OpenBao produksi terpisah + kunci Shamir/HSM; hak akses administrator ketat (*FIDO2*) |
+| **Bridging Eksternal** | *Mock HTTP Servers* lokal (`SATUSEHAT`, `BPJS`, `E-Klaim`, `BSrE`, `BJB`) | Endpoint resmi ***Sandbox* / Development** milik Kemenkes, BPJS, BSrE, & Bank BJB | Endpoint resmi **Production** — dilindungi *Interlock Kode `SIMRS_ENV`* |
+| **Penanda Visual UI (`simrs-desk`)** | Pita atas ramping **`[DEV — DATA DUMMY]`** (kuning/amber) | Pita atas ramping **`[STAGING / UAT — BUKAN PRODUKSI]`** (biru-indigo) | Tanpa pita peringatan (bersih sesuai *Clinical Precision Editorial*) |
+| **Alur Rilis & Rollback** | Bebas *hot-reload* & `migrate` dari cabang `feat/*` / `develop` | Auto-deploy dari cabang `release/*` setelah seluruh CI Gate & *Golden Claims* lulus | **Dilarang *build/coding* di server produksi.** Hanya menjalankan *immutable container image digest* bertag SemVer Git `vX.Y.Z` setelah UAT staging lulus; *rollback* instan ke tag/digest sebelumnya + snapshot DB pra-upgrade. |
+
+- **Interlock Anti-Kecelakaan di Kode (`env_guard.go`):** Layanan `simrs-core` dan `interop-hub` wajib menolak *startup* apabila `SIMRS_ENV != "production"` tetapi terkonfigurasi URL endpoint produksi resmi (BPJS, SATUSEHAT, E-Klaim, BSrE, atau Bank BJB), sehingga pengujian dev/staging mustahil tidak sengaja mengirim klaim uji ke produksi nasional.

@@ -76,16 +76,18 @@ git commit -m "chore(workspace): initialize monorepo workspace, sqlc, and bounde
 
 ---
 
-### Task 2: Local Dev Sandbox Stack (`PG 18`, `Valkey`, `NATS`, `Typesense`, `OpenBao`, `Keycloak`, `Flipt`)
+### Task 2: Isolasi Lingkungan (`deploy/environments/{dev,staging,prod-single}/`) & Local Dev Sandbox Stack
 
 **Files:**
-- Create: `deploy/dev/docker-compose.yml`
-- Create: `deploy/dev/flipt/features.yml`
-- Create: `deploy/dev/postgres/init-extensions.sql`
+- Create: `deploy/environments/dev/docker-compose.yml`
+- Create: `deploy/environments/dev/flipt/features.yml`
+- Create: `deploy/environments/dev/postgres/init-extensions.sql`
+- Create: `deploy/environments/staging/docker-compose.yml` *(templat UAT/Sandbox resmi terpisah DB & OpenBao)*
+- Create: `deploy/environments/prod-single/docker-compose.yml` *(profil 1-server eksisting tanpa Ceph; hanya port `443` terbuka keluar, DB/Valkey/NATS/OpenBao/E-Klaim di internal bridge/loopback)*
 - Create: `scripts/dev-healthcheck.ps1`
 
 **Interfaces:**
-- Produces: Lingkungan pengembangan lokal terkontainerisasi di `127.0.0.1` (`postgres:5432` dengan ekstensi `timescaledb` + `vector`, `valkey:6379`, `nats:4222/8222` dengan `--js`, `typesense:8108`, `openbao:8200` mode dev token lokal non-prod, `keycloak:8080`, `flipt:8081` dengan semua 29 modul `mod_*` disetel `enabled: false`).
+- Produces: Lingkungan `development` terisolasi di `127.0.0.1` (`postgres:5432` dengan `timescaledb` + `vector`, `valkey:6379`, `nats:4222/8222` `--js`, `typesense:8108`, `openbao:8200` dev, `keycloak:8080`, `flipt:8081` dengan semua 29 modul `mod_*` `enabled: false`) serta pemisahan struktural direktori `staging/` dan `prod-single/` sejak Hari ke-1 (`INFRA-DEPLOYMENT-RUNBOOK.md` §8).
 
 - [ ] **Step 1: Tulis skrip verifikasi *healthcheck* yang gagal sebelum sandbox menyala**
 
@@ -96,22 +98,22 @@ Tulis `scripts/dev-healthcheck.ps1` yang menguji kesiapan TCP/HTTP ke `postgres:
 Run: `powershell -File scripts/dev-healthcheck.ps1`
 Expected: FAIL (`connection refused` atau container belum berjalan).
 
-- [ ] **Step 3: Implementasikan `deploy/dev/docker-compose.yml`, `init-extensions.sql`, dan `deploy/dev/flipt/features.yml`**
+- [ ] **Step 3: Implementasikan `deploy/environments/{dev,staging,prod-single}/` (`docker-compose.yml`, `init-extensions.sql`, dan `flipt/features.yml`)**
 
-- Pastikan image lokal PG 18 mendukung ekstensi `timescaledb` dan `vector` (`CREATE EXTENSION IF NOT EXISTS timescaledb; CREATE EXTENSION IF NOT EXISTS vector;` — jika image gabungan PG 18+Timescale+pgvector butuh Dockerfile tipis resmi lokal di `deploy/dev/postgres/Dockerfile`, definisikan di sini).
-- Pastikan **seluruh 29 flag modul ekspansi** pada `deploy/dev/flipt/features.yml` (`mod_mcu`, `mod_executive`, `mod_travel_vac`, plus 26 modul `mod_cathlab`..`mod_mobile_clinic` sesuai `FR-125`) disetel **`enabled: false`** secara bawaan.
-- Pastikan kredensial di `deploy/dev/docker-compose.yml` membaca variabel `.env` lokal (`PG_APP_PASSWORD`, dll.) dengan nilai *fallback* khusus dev yang ditandai jelas hanya untuk `localhost` (zero prod secrets).
+- Pastikan image lokal PG 18 mendukung ekstensi `timescaledb` dan `vector` (`CREATE EXTENSION IF NOT EXISTS timescaledb; CREATE EXTENSION IF NOT EXISTS vector;` — jika butuh Dockerfile tipis resmi lokal di `deploy/environments/dev/postgres/Dockerfile`, definisikan di sini).
+- Pastikan **seluruh 29 flag modul ekspansi** pada `deploy/environments/dev/flipt/features.yml` (`mod_mcu`, `mod_executive`, `mod_travel_vac`, plus 26 modul `mod_cathlab`..`mod_mobile_clinic` sesuai `FR-125`) disetel **`enabled: false`** secara bawaan.
+- Pastikan kredensial `dev` membaca `.env` lokal dengan nilai *fallback* khusus `localhost` (zero prod secrets), sedangkan `staging/docker-compose.yml` dan `prod-single/docker-compose.yml` memakai network terisolasi `simrs_internal` (`internal: true`), mengikat port `PostgreSQL/Valkey/NATS/OpenBao/E-Klaim` hanya secara internal (nol ekspos port DB ke LAN), memakai image tag immutable `SIMRS_IMAGE_TAG` (bukan build lokal di prod), serta mengaktifkan profil ringan 1-server tanpa Ceph pada `prod-single/`.
 
-- [ ] **Step 4: Nyalakan sandbox & jalankan `dev-healthcheck.ps1`**
+- [ ] **Step 4: Nyalakan sandbox `dev` & jalankan `dev-healthcheck.ps1`**
 
-Run: `docker compose -f deploy/dev/docker-compose.yml up -d; powershell -File scripts/dev-healthcheck.ps1`
+Run: `docker compose -f deploy/environments/dev/docker-compose.yml up -d; powershell -File scripts/dev-healthcheck.ps1`
 Expected: PASS (`uuidv7()` sukses di PostgreSQL 18, 29 flag Flipt tervalidasi `enabled: false`, NATS JetStream & Valkey sehat).
 
 - [ ] **Step 5: Commit**
 
 ```powershell
-git add deploy/dev/ scripts/dev-healthcheck.ps1
-git commit -m "chore(dev-env): add local docker sandbox and lock all 29 mod_* flags to false"
+git add deploy/environments/ scripts/dev-healthcheck.ps1
+git commit -m "chore(dev-env): add isolated dev/staging/prod-single compose topologies and lock 29 mod_* flags"
 ```
 
 ---
@@ -162,21 +164,24 @@ git commit -m "feat(db): add PG18 core schemas, FORCE RLS policies, and Red Line
 
 ---
 
-### Task 4: Core Platform Go (`WithTenantTx`, RFC 9457, Context Guard `409`, Idempotency & PII Scrubbing)
+### Task 4: Core Platform Go (`WithTenantTx`, `EnvGuard`, RFC 9457, Context Guard `409`, Idempotency & PII Scrubbing)
 
 **Files:**
+- Create: `services/simrs-core/internal/platform/config/env_guard.go`
 - Create: `services/simrs-core/internal/platform/db/tenant_tx.go`
 - Create: `services/simrs-core/internal/platform/http/problem.go`
 - Create: `services/simrs-core/internal/platform/http/context_guard.go`
 - Create: `services/simrs-core/internal/platform/http/idempotency.go`
 - Create: `services/simrs-core/internal/platform/http/pii_scrub.go`
 - Create: `services/simrs-core/cmd/server/main.go`
+- Test: `services/simrs-core/internal/platform/config/env_guard_test.go`
 - Test: `services/simrs-core/internal/platform/db/tenant_tx_test.go`
 - Test: `services/simrs-core/internal/platform/http/middleware_test.go`
 
 **Interfaces:**
 - Consumes: `pgxpool.Pool`, `sqlcgen.Queries` (Task 3).
 - Produces:
+  - `func ValidateEnvironmentSafety(simrsEnv string, externalURLs []string) error` *(menolak startup bila `SIMRS_ENV != "production"` tetapi menyertakan host endpoint produksi BPJS/SATUSEHAT/BSrE/Bank BJB)*
   - `type TenantContext struct { FacilityID, ActorID uuid.UUID; UnitIDs []uuid.UUID; BTGGrantID, RoleScope string }`
   - `func WithTenantTx(ctx context.Context, pool *pgxpool.Pool, tc TenantContext, fn func(ctx context.Context, tx pgx.Tx) error) error`
   - `func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, detail, problemType string, violations ...Violation)` (RFC 9457)
@@ -184,8 +189,9 @@ git commit -m "feat(db): add PG18 core schemas, FORCE RLS policies, and Red Line
   - `func IdempotencyMiddleware(store IdempotencyStore) func(http.Handler) http.Handler`
   - `func ScrubPII(raw string) string` (menyensor pola NIK 16-digit, bearer token, passphrase, & field PII di log)
 
-- [ ] **Step 1: Tulis failing tests untuk ke-4 kontrak platform**
+- [ ] **Step 1: Tulis failing tests untuk kelima kontrak platform**
 
+- `TestEnvGuardBlocksProdURLInNonProd` (`env_guard_test.go`): Memanggil `ValidateEnvironmentSafety("development", []string{"https://api-satusehat.kemkes.go.id"})` atau `"staging"` -> wajib mengembalikan error; memanggil dengan `"https://api-satusehat-stg.dto.kemkes.go.id"` atau `"production"` -> wajib `nil` (*PASS*).
 - `TestWithTenantTxDoesNotLeakAcrossPooledConns` (`tenant_tx_test.go`): Pakai pool berkapasitas `MaxConns = 1`. Eksekusi `WithTenantTx` untuk fasilitas `F1`, tutup transaksi, lalu jalankan query biasa pada koneksi pool yang sama (`SELECT current_setting('app.facility_id', true)`): tegaskan nilainya kosong `""` (membuktikan `is_local = true` bekerja).
 - `TestPatientContextGuardMismatchReturns409` (`middleware_test.go`): Request `POST /api/v1/patients/{uuidA}/cppt` dengan header `X-Context-Patient-Id: {uuidB}` -> assert HTTP `409 Conflict`, `Content-Type: application/problem+json`, dan body JSON memuat `type`, `title`, `status: 409`, `correlation_id` tanpa pesan SQL.
 - `TestIdempotencyMiddlewareConflictAndHashMismatch` (`middleware_test.go`):
@@ -197,10 +203,11 @@ git commit -m "feat(db): add PG18 core schemas, FORCE RLS policies, and Red Line
 - [ ] **Step 2: Jalankan test & pastikan gagal**
 
 Run: `go test -C services/simrs-core ./internal/platform/... -v`
-Expected: FAIL (`undefined: WithTenantTx`, `PatientContextGuard`, dst.).
+Expected: FAIL (`undefined: ValidateEnvironmentSafety`, `WithTenantTx`, `PatientContextGuard`, dst.).
 
-- [ ] **Step 3: Implementasikan `tenant_tx.go`, middleware HTTP RFC 9457/Context/Idempotency/PII, dan entrypoint `cmd/server/main.go`**
+- [ ] **Step 3: Implementasikan `env_guard.go`, `tenant_tx.go`, middleware HTTP RFC 9457/Context/Idempotency/PII, dan entrypoint `cmd/server/main.go`**
 
+- Panggil `ValidateEnvironmentSafety` paling awal saat inisialisasi `cmd/server/main.go` sebelum membuka koneksi DB/HTTP agar lingkungan `dev`/`staging` tidak pernah terhubung ke endpoint produksi nasional.
 - Pastikan `WithTenantTx` menolak `tc.FacilityID == uuid.Nil` sebelum membuka transaksi dan menjalankan `SELECT set_config('app.facility_id', $1, true), set_config('app.actor_id', $2, true), set_config('app.unit_ids', $3, true), set_config('app.btg_grant_id', $4, true), set_config('app.role_scope', $5, true)`.
 - Sediakan endpoint `/healthz` dan `/readyz` di `cmd/server/main.go` dengan batas graceful shutdown dan tanpa informasi internal di body error.
 
