@@ -2,6 +2,23 @@
 
 Semua perubahan penting pada proyek **Mega Project SIMRS UOBK RSD Sidawangi Provinsi Jawa Barat** didokumentasikan di berkas ini dengan standar Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [v1.3.0-p02] - 2026-12-13
+
+### Added
+- **Clinical Design System & RME Shell (`P02` — `packages/design-tokens/`, `apps/simrs-desk/`):**
+  - `@simrs/design-tokens`: token CSS *Daylight* (`#F8FAFC`/`#0F766E`) & *Night-Shift Adaptive* (`#0F172A`/`#2DD4BF`), integrasi Tailwind CSS `v4.3.5` (`.clinical-num`, `.lasa-tallman`), utilitas kontras WCAG 2.2 AA (`wcagContrastRatio`), dan helper *Tall Man Lettering* `formatTallManSegments` untuk 11+ obat wajib LASA.
+  - `apps/simrs-desk` (`React 19.3.1`, `Vite 8.4.2`, `Tailwind CSS 4.3.5`, TypeScript strict): `ThemeProvider` ber-toggle instan `Alt+N`, `<EnvironmentRibbon />`, `<PatientContextBannerLock />` sticky `64px` (`sessionStorage` per-tab, injeksi header `X-Context-Patient-Id` & `Idempotency-Key`, serta dialog RFC 9457 `HTTP 409 Conflict` tanpa kehilangan draf), dan `<CommandPalette />` (`Ctrl+K` / `Alt+1..6`).
+  - Lapisan IGD *Offline-First OPFS* (`src/offline/`): `createEphemeralCryptoSession` WebCrypto `AES-256-GCM` dengan `zeroize()`, `createIdleLockController` terkunci ketat pada rentang `120–180` detik, `assertAllowedOfflineAction` (mengizinkan `DRAFT_TRIAGE`/`DRAFT_TTV`; memblokir `SIGN_TTE`, `FINALIZE_FEFO`, `ISSUE_SEP`, `VOID_PAYMENT`), `OfflineWriteQueue` UUIDv7 terurut, adapter OPFS (`opfsAdapter.ts`), serta Service Worker `Serwist 9.6.0` (`NetworkOnly` untuk API/PHI).
+  - Ruang kerja 3 kolom tetap `25% / 50% / 25%` (`ClinicalWorkspaceShell`) dan panel Tier-3 `<ClinicalEvidenceChips />` netral bebas *layout shift* maupun *financial prompting*.
+
+### Security
+- Menegakkan pagar statis **Anti-AI-Slop** pada seluruh kode sumber `simrs-desk`, isolasi tab `sessionStorage` (*zero `localStorage` leakage*), serta uji negatif **Red Line #15** (`ClinicalEvidenceChips` & `ClinicalWorkspaceShell` bebas nominal Rupiah/tarif/klaim).
+- Menggunakan **`typescript@~6.0.3`** pada workspace Node/pnpm karena `typescript-eslint@8.75.0` mensyaratkan peer `>=4.8.4 <6.1.0` (`7.0.2` belum didukung).
+- Terverifikasi pada CI Gate Frontend: `pnpm -r lint` (`0` error), `pnpm -r typecheck` (`0` error), `pnpm -r test` (**37 PASS, 0 FAIL, 0 SKIP** lintas 5 berkas uji), `pnpm --filter simrs-desk build` (Vite `8.4.2` PASS), dan `pnpm audit --prod` (`No known vulnerabilities found`).
+
+### Changed
+- Memperbarui `package.json`, `CHANGELOG.md`, dan `README.md` ke versi **`v1.3.0-p02`** setelah merge `feat/p02-design-system-rme-shell` ke `main`.
+
 ## [v1.2.0-p01] - 2026-12-13
 
 ### Added
