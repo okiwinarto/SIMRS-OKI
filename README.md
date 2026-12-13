@@ -1,6 +1,6 @@
 # Mega Project SIMRS — UOBK RSD Sidawangi Provinsi Jawa Barat
 
-**Versi Proyek:** `v1.3.0-p02` *(Fondasi PG 18 RLS + `@simrs/design-tokens` Night-Shift `#0F172A` + `apps/simrs-desk` OPFS Offline RME Shell)*  
+**Versi Proyek:** `v1.4.0-p03` *(Fondasi PG 18 RLS + RME Shell + Zero Trust IAM Keycloak, Cerbos 4D/DS4P, Break-the-Glass & Credential Gate)*  
 **Target Institusi:** UOBK Rumah Sakit Daerah (RSD) Sidawangi Provinsi Jawa Barat (Kabupaten Cirebon)  
 **Horizon Arsitektur:** 2026–2036+ (>10 Tahun) & Retensi Arsip RME ≥25 Tahun (2026–2051+)  
 **Kepemilikan Kode Sumber:** 100% Milik UOBK RSD Sidawangi / Pemerintah Provinsi Jawa Barat (**ADR-006**)
@@ -28,7 +28,7 @@ Versi **`v1.0.0-blueprint`** mengunci hasil riset mendalam 3 gelombang (`docs/re
 | :--- | :--- |
 | [`AGENTS.md`](AGENTS.md) | Konstitusi rekayasa wajib bagi engineer & multi-agent (`ADR-001`–`012`, struktur monorepo, **15 Garis Merah Mutlak**, & gerbang verifikasi CI). |
 | [`docs/adr/ADR-001-to-012-DECISION-LOG.md`](docs/adr/ADR-001-to-012-DECISION-LOG.md) | Catatan keputusan arsitektur resmi terkunci (**`ADR-001` s.d. `ADR-012`**) lengkap dengan konteks, opsi, konsekuensi, & referensi regulasi. |
-| [`CHANGELOG.md`](CHANGELOG.md) | Riwayat rilis berstandar Semantic Versioning (`v0.1.0-research` $\rightarrow$ `v1.0.0-blueprint` $\rightarrow$ `v1.2.0-p01` $\rightarrow$ **`v1.3.0-p02`**). |
+| [`CHANGELOG.md`](CHANGELOG.md) | Riwayat rilis berstandar Semantic Versioning (`v0.1.0-research` $\rightarrow$ `v1.0.0-blueprint` $\rightarrow$ `v1.2.0-p01` $\rightarrow$ `v1.3.0-p02` $\rightarrow$ **`v1.4.0-p03`**). |
 | [`.gitignore`](.gitignore) & [`.env.example`](.env.example) | Proteksi kebocoran kredensial/PHI/DICOM/kunci privat dan templat variabel lingkungan non-rahasia (injeksi runtime via **OpenBao `v2.7.3`**). |
 
 ### 2. Spesifikasi Bisnis, Produk & Peta Jalan Implementasi
@@ -77,11 +77,12 @@ Versi **`v1.0.0-blueprint`** mengunci hasil riset mendalam 3 gelombang (`docs/re
 | [`docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md`](docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md) | Pemecahan pembangunan SIMRS menjadi **18 Bagian Terisolasi (`P01`–`P18`)**, grafik dependensi & jalur paralel, playbook eksekusi 100% Antigravity (*Just-in-Time Micro-Plans* + TDD + CI Gates), cek *toolchain* Windows, & matriks gerbang non-kode RS. |
 | [`docs/plans/P01-monorepo-core-foundation.md`](docs/plans/P01-monorepo-core-foundation.md) | Rencana TDD 5 Task siap eksekusi untuk `P01`: workspace Go/pnpm/`sqlc`/`golangci-lint`, pemisahan topologi `deploy/environments/{dev,staging,prod-single}/`, migrasi PG 18 `FORCE RLS` + trigger `42501`, `WithTenantTx` + `EnvGuard` + `409` + Idempotency, & Extension SPI. |
 | [`docs/plans/P02-design-system-and-rme-shell.md`](docs/plans/P02-design-system-and-rme-shell.md) | Rencana TDD 5 Task siap eksekusi untuk `P02`: `@simrs/design-tokens` (Daylight + Night-Shift `#0F172A`, *Deep Pulmonary Teal*, WCAG 2.2 AA, *Tall Man* LASA), `apps/simrs-desk` (`React 19.3`, `Tailwind 4.3.5`, `Alt+N`, `EnvironmentRibbon`), `PatientContextBannerLock` `64px` (`HTTP 409`), `Offline-First OPFS` WebCrypto (`120–180s` *idle lock*), & 3-column shell + *Evidence Chips* bebas rupiah. |
+| [`docs/plans/P03-zero-trust-iam-btg.md`](docs/plans/P03-zero-trust-iam-btg.md) | Rencana implementasi & verifikasi `P03`: migrasi PG 18 `000002`, OIDC Keycloak `JWKS` + FIDO2/NFC *step-up*, Cerbos 4D + DS4P `N/R/V` + `READ_ONLY_CLAIM_EVIDENCE`, Co-Sign DPJP, *Break-the-Glass* (30–60 menit + outbox DPO), & Credential Gate STR/SIP/RKK/PPR (`Asia/Jakarta` WIB). |
 
 ---
 
 ## Tata Kelola Git & Langkah Awal Menuju Wave 1 MVP
 
-- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola dengan kontrol versi Git (`v1.0.0-blueprint` $\rightarrow$ `v1.1.0-plans` $\rightarrow$ `v1.1.1-plans` $\rightarrow$ `v1.2.0-p01` $\rightarrow$ **`v1.3.0-p02`**). Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
+- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola dengan kontrol versi Git (`v1.0.0-blueprint` $\rightarrow$ `v1.1.0-plans` $\rightarrow$ `v1.1.1-plans` $\rightarrow$ `v1.2.0-p01` $\rightarrow$ `v1.3.0-p02` $\rightarrow$ **`v1.4.0-p03`**). Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
 - **Konfigurasi Lingkungan:** Salin `.env.example` menjadi `.env` hanya untuk lingkungan pengembangan lokal (*sandbox* tanpa data pasien nyata/PHI) dan gunakan **OpenBao `v2.7.3`** untuk seluruh rahasia lingkungan uji terintegrasi dan produksi.
-- **Tahap Berikutnya:** Menyusun rencana & mengeksekusi **`P03`** (*Zero Trust IAM Keycloak, FIDO2/NFC, Cerbos DS4P, Break-the-Glass, & STR/SIP Credential Gate*) sesuai [`docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md`](docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md#L63).
+- **Tahap Berikutnya:** Menyusun rencana & mengeksekusi **`P04`** (*EMPI Check-Digit, Antrean Antrol 1–7, & Bed Management KRIS*) sesuai [`docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md`](docs/plans/00-MASTER-IMPLEMENTATION-PLAN.md#L64).

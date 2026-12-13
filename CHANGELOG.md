@@ -2,6 +2,22 @@
 
 Semua perubahan penting pada proyek **Mega Project SIMRS UOBK RSD Sidawangi Provinsi Jawa Barat** didokumentasikan di berkas ini dengan standar Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [v1.4.0-p03] - 2026-12-13
+
+### Added
+- **Zero Trust IAM, Cerbos 4D/DS4P, Break-the-Glass, & Credential Gate (`P03` — `services/simrs-core`, `cerbos/policies/`, `deploy/keycloak/`):**
+  - Migrasi basis data `services/simrs-core/migrations/000002_iam_btg_credentials.{up,down}.sql` + kueri aman `sqlc` (`internal/platform/db/sqlcgen/iam_credentials_btg.sql.go`): tabel `core.practitioner_credentials` (validasi non-blank `str_number`/`sip_number` & `grace_approved_by <> practitioner_id`), `clinical.patient_access_policies` (kepemilikan unit, care-team, & sensitivitas DS4P `N/R/V`), `clinical.dpjp_cosign_approvals` (`CHECK (dpjp_actor_id <> ppds_actor_id)`), serta 4 tabel audit imutabel (`audit.btg_events`, `audit.btg_revocations`, `audit.btg_dpo_reviews`, `audit.security_violations`).
+  - Integrasi OIDC & Keycloak (`deploy/keycloak/rsd-sidawangi-realm.json`, `rsd-sidawangi-dev-overrides.json`, `internal/modules/core/iam/oidc.go`): verifikator JWT `RS256`/`ES256`, cache JWKS maks 15 menit ber-`singleflight`, penolakan kunci RSA `< 2048`-bit & non-`P-256`, validasi ketat `auth_time` FIDO2/NFC step-up tanpa *fallback* `iat`, pengikatan `ActorID` ke `context.Context`, serta penjaga *Cross-Facility BOLA* `X-Facility-Id`.
+  - Kebijakan PDP 4D (`cerbos/policies/{derived_roles_simrs,clinical_record,clinical_order,break_the_glass,claim_workbench}.yaml`, `pdp.go`, `cerbos_client.go`): penegakan *ReBAC CareTeam*, segmentasi FHIR DS4P (`N/R/V`), peran terkunci `READ_ONLY_CLAIM_EVIDENCE` (akses baca `N` dan `R` bila memiliki *clearance* `"R"`, mutasi RME/order diblokir permanen), serta kewajiban Co-Sign DB DPJP untuk `PPDS_RESIDEN`.
+  - Gerbang Kredensial & *Break-the-Glass* (`credential_gate.go`, `access_metadata.go`, `btg_service.go`, `http_handlers.go`): pemblokiran real-time aksi klinis/TTE bila STR/SIP/RKK tidak aktif/kedaluwarsa (*cutoff* tengah malam `Asia/Jakarta`/WIB) atau tanpa izin `BALIS BAPETEN / SIB PPR`, resolusi metadata DS4P/unit & Co-Sign DPJP murni *server-side*, alur *Break-the-Glass* 30–60 menit ber-outbox alert `DPO_PPDP`/`KEPALA_RM`/`WAZUH_SIEM`, serta endpoint audit DPO `POST /api/v1/iam/break-the-glass/{btg_id}/{revoke,reviews}`.
+
+### Security
+- Menutup 100% temuan audit keamanan P03 (`6 Critical`, `7 Important`, & `Minor` — status akhir **`APPROVED`**): penguncian urutan middleware `OIDCAuthMiddleware -> PatientContextGuard -> IdempotencyMiddleware`, isolasi kunci idempotensi berdasar `actor_id` tanpa *cache* pada respons `401`/`403`/`>=500`, penolakan `action_kind: "CLINICAL_READ"` (`400 Bad Request`) pada `POST /orders`, pencegahan `derivedRoles+roles` *OR-semantics* di Cerbos YAML, *trigger* `BEFORE TRUNCATE` & `42501` pada seluruh tabel audit/`dpjp_cosign_approvals`, *startup guard* *fail-closed* `staging`/`production`, `/readyz` `pool.Ping` probe, dan *PII log scrubbing* rekursif termasuk `slog.KindGroup` & `slog.KindAny`.
+- Terverifikasi pada **live PostgreSQL 18 (`simrs_dev`)**: `sqlc generate`, `go test ./... -v -count=1` (**6 paket lulus, 42 `PASS`, 0 `FAIL`, 0 `SKIP`**), `go build ./...`, `golangci-lint run ./...` (**`0 issues.`**), dan `govulncheck ./...` (**`No vulnerabilities found.`**). *(Catatan: `-race` tidak dapat dijalankan secara lokal di Windows karena tidak tersedia kompiler `gcc`/CGO).*
+
+### Changed
+- Memperbarui `CHANGELOG.md` dan `README.md` untuk rilis **`v1.4.0-p03`** setelah *merge* branch `feat/p03-zero-trust-iam-btg` ke `main`.
+
 ## [v1.3.0-p02] - 2026-12-13
 
 ### Added
