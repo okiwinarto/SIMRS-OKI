@@ -108,11 +108,11 @@ func evaluateBTGPolicy(p *Principal, action string) PolicyDecision {
 func evaluateClinicalAccess(req AccessRequest, kind, action, sensitivity string) PolicyDecision {
 	p := req.Principal
 
-	// Red Line #15: READ_ONLY_CLAIM_EVIDENCE can never mutate clinical records or issue clinical orders.
+	// Red Line #15: READ_ONLY_CLAIM_EVIDENCE unconditionally overrides write/order roles.
+	if p.HasRole("READ_ONLY_CLAIM_EVIDENCE") && (kind == "clinical_order" || action != "read") {
+		return deny("READ_ONLY_MUTATION_FORBIDDEN", "Pelanggaran Red Line #15: Token READ_ONLY_CLAIM_EVIDENCE dilarang melakukan mutasi RME/order.", true)
+	}
 	if p.HasRole("READ_ONLY_CLAIM_EVIDENCE") && !hasClinicalPracticeRole(p) {
-		if kind == "clinical_order" || action != "read" {
-			return deny("READ_ONLY_MUTATION_FORBIDDEN", "Pelanggaran Red Line #15: Token READ_ONLY_CLAIM_EVIDENCE dilarang melakukan mutasi RME/order.", true)
-		}
 		if sensitivity == "N" || sensitivity == "R" {
 			return allow("READ_ONLY_CLAIM_EVIDENCE_ALLOW", "Akses baca bukti klaim diizinkan dalam lingkup episode")
 		}

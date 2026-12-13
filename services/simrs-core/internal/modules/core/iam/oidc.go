@@ -366,13 +366,17 @@ func OIDCAuthMiddleware(verifier *OIDCVerifier, violationLogger SecurityViolatio
 			if !principal.HasFacility(facilityID) {
 				if violationLogger != nil {
 					actorCopy := principal.ActorID
+					logFacility := facilityID
+					if len(principal.FacilityIDs) > 0 && principal.FacilityIDs[0] != uuid.Nil {
+						logFacility = principal.FacilityIDs[0]
+					}
 					_ = violationLogger.LogViolation(r.Context(), SecurityViolationRecord{
-						FacilityID:      facilityID,
+						FacilityID:      logFacility,
 						ActorID:         &actorCopy,
 						ViolationCode:   "CROSS_FACILITY_BOLA",
 						ResourcePath:    r.URL.Path,
 						HttpMethod:      r.Method,
-						DetailSanitized: "X-Facility-Id header tidak terdaftar pada klaim facility_ids token",
+						DetailSanitized: fmt.Sprintf("upaya akses lintas fasilitas ke target %s ditolak", facilityID.String()),
 						CorrelationID:   r.Header.Get("X-Correlation-Id"),
 					})
 				}
