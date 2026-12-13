@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-canvas: var(--bg-canvas);
+  --color-surface: var(--bg-surface);
+  --color-rail: var(--bg-rail);
+  --color-hairline: var(--border-hairline);
+
+  --color-ink: var(--text-primary);
+  --color-ink-muted: var(--text-secondary);
+
+  --color-pulmonary: var(--accent-primary);
+  --color-pulmonary-hover: var(--accent-hover);
+  --color-pulmonary-soft: var(--accent-soft);
+
+  --color-esi-1: var(--sev-critical-border);
+  --color-esi-2: var(--sev-urgent-border);
+  --color-esi-3: var(--sev-warning-border);
+  --color-esi-4: var(--sev-safe-border);
+  --color-esi-5: var(--sev-info-border);
+  --color-dnr: var(--dnr-border);
+
+  --spacing-touch: 2.75rem; /* 44px minimum clinical touch target */
+}
+
+@layer utilities {
+  .clinical-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  .lasa-tallman {
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background-color: var(--sev-warning-bg);
+    color: var(--sev-warning-fg);
+    padding: 0 2px;
+    border-radius: 2px;
+  }
+}

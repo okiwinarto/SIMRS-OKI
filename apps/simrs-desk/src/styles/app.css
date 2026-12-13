@@ -1,0 +1,36 @@
+@import "@simrs/design-tokens/tokens.css";
+@import "@simrs/design-tokens/tailwind-theme.css";
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.airborne-stripe {
+  background-image: repeating-linear-gradient(
+    135deg,
+    #b45309 0px,
+    #b45309 6px,
+    #dc2626 6px,
+    #dc2626 12px
+  );
+  color: #ffffff;
+}
+
+[data-theme="night-shift"] .airborne-stripe {
+  background-image: repeating-linear-gradient(
+    135deg,
+    #d97706 0px,
+    #d97706 6px,
+    #ef4444 6px,
+    #ef4444 12px
+  );
+  color: #ffffff;
+}
