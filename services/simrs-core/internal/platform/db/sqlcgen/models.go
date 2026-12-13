@@ -264,6 +264,26 @@ type ClinicalClinicalDocumentVersionsDefault struct {
 	CreatedAt           pgtype.Timestamptz `json:"created_at"`
 }
 
+type ClinicalDpjpCosignApproval struct {
+	ApprovalID  uuid.UUID          `json:"approval_id"`
+	FacilityID  uuid.UUID          `json:"facility_id"`
+	PatientID   uuid.UUID          `json:"patient_id"`
+	PpdsActorID uuid.UUID          `json:"ppds_actor_id"`
+	DpjpActorID uuid.UUID          `json:"dpjp_actor_id"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+}
+
+type ClinicalPatientAccessPolicy struct {
+	PolicyID        uuid.UUID          `json:"policy_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	PatientID       uuid.UUID          `json:"patient_id"`
+	PrimaryUnitID   uuid.UUID          `json:"primary_unit_id"`
+	CareTeamUnitIds []uuid.UUID        `json:"care_team_unit_ids"`
+	Ds4pSensitivity string             `json:"ds4p_sensitivity"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
 type CoreFacility struct {
 	FacilityID   uuid.UUID          `json:"facility_id"`
 	CodeKemenkes string             `json:"code_kemenkes"`

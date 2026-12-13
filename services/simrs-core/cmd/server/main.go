@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -119,10 +120,37 @@ func buildRouter(simrsEnv string, getenv func(string) string, logger *slog.Logge
 }
 
 func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(string) string, logger *slog.Logger) (chi.Router, func(), error) {
+	normalizedEnv := strings.ToLower(strings.TrimSpace(simrsEnv))
+	iamEnabled := strings.EqualFold(strings.TrimSpace(getenv("IAM_ENABLED")), "true")
+	pgDSN := strings.TrimSpace(getenv("PG_DSN"))
+	issuer := strings.TrimSpace(getenv("KEYCLOAK_ISSUER_URL"))
+
+	if normalizedEnv == "staging" || normalizedEnv == "production" {
+		if !iamEnabled {
+			return nil, nil, errors.New("fail-closed: IAM_ENABLED wajib bernilai true pada lingkungan staging/production")
+		}
+		if pgDSN == "" {
+			return nil, nil, errors.New("fail-closed: PG_DSN wajib dikonfigurasi pada lingkungan staging/production")
+		}
+		if issuer == "" {
+			return nil, nil, errors.New("fail-closed: KEYCLOAK_ISSUER_URL wajib dikonfigurasi pada lingkungan staging/production")
+		}
+	}
+
 	r := chi.NewRouter()
 	idempStore := httpplatform.NewInMemoryIdempotencyStore()
-	r.Use(httpplatform.PatientContextGuard())
-	r.Use(httpplatform.IdempotencyMiddleware(idempStore))
+	if !iamEnabled {
+		// Unauthenticated development-only mode keeps PatientContextGuard on root router.
+		r.Use(httpplatform.PatientContextGuard())
+	}
+
+	var pool *pgxpool.Pool
+	var cleanupFn func()
+	abortCleanup := func() {
+		if cleanupFn != nil {
+			cleanupFn()
+		}
+	}
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -131,7 +159,24 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		})
 	})
 
-	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
+		if pool != nil {
+			pingCtx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+			defer cancel()
+			if err := pool.Ping(pingCtx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+					"status": "not_ready",
+					"env":    simrsEnv,
+				})
+				return
+			}
+		} else if normalizedEnv == "staging" || normalizedEnv == "production" || iamEnabled {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"status": "not_ready",
+				"env":    simrsEnv,
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status": "ready",
 			"env":    simrsEnv,
@@ -151,9 +196,16 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		}
 	}
 
-	var cleanupFn func()
-	if strings.EqualFold(strings.TrimSpace(getenv("IAM_ENABLED")), "true") {
-		issuer := strings.TrimSpace(getenv("KEYCLOAK_ISSUER_URL"))
+	if pgDSN != "" {
+		p, pErr := pgxpool.New(ctx, pgDSN)
+		if pErr != nil {
+			return nil, nil, pErr
+		}
+		pool = p
+		cleanupFn = pool.Close
+	}
+
+	if iamEnabled {
 		audience := strings.TrimSpace(getenv("KEYCLOAK_CLIENT_ID"))
 		if audience == "" {
 			audience = "simrs-core-api"
@@ -162,28 +214,25 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		if jwksURL == "" && issuer != "" {
 			jwksURL = strings.TrimRight(issuer, "/") + "/protocol/openid-connect/certs"
 		}
-		provider, err := iam.NewJWKSKeyProvider(jwksURL, simrsEnv == "production")
+		provider, err := iam.NewJWKSKeyProvider(jwksURL, normalizedEnv == "production")
 		if err != nil {
+			abortCleanup()
 			return nil, nil, err
+		}
+		verifier, vErr := iam.NewOIDCVerifier(issuer, audience, provider)
+		if vErr != nil {
+			abortCleanup()
+			return nil, nil, vErr
 		}
 
 		var pdp iam.PolicyEvaluator = iam.NewLocalPolicyEngine()
 		if cerbosURL := strings.TrimSpace(getenv("CERBOS_HTTP_URL")); cerbosURL != "" {
 			cerbosClient, cErr := iam.NewCerbosHTTPClient(cerbosURL)
 			if cErr != nil {
+				abortCleanup()
 				return nil, nil, cErr
 			}
 			pdp = cerbosClient
-		}
-
-		var pool *pgxpool.Pool
-		if pgDSN := strings.TrimSpace(getenv("PG_DSN")); pgDSN != "" {
-			p, pErr := pgxpool.New(ctx, pgDSN)
-			if pErr != nil {
-				return nil, nil, pErr
-			}
-			pool = p
-			cleanupFn = pool.Close
 		}
 
 		violLogger := iam.NewPGViolationLogger(pool)
@@ -191,11 +240,14 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		btgSvc := iam.NewBTGService(pool, pdp, violLogger)
 
 		iam.MountRoutes(r, iam.RouterConfig{
-			Verifier:        iam.NewOIDCVerifier(issuer, audience, provider),
-			PDP:             pdp,
-			CredGate:        credGate,
-			BTG:             btgSvc,
-			ViolationLogger: violLogger,
+			Verifier:         verifier,
+			PDP:              pdp,
+			CredGate:         credGate,
+			BTG:              btgSvc,
+			AccessMetadata:   iam.NewPGPatientAccessMetadataStore(pool),
+			CoSignVerifier:   iam.NewPGCoSignVerificationStore(pool),
+			ViolationLogger:  violLogger,
+			IdempotencyStore: idempStore,
 		})
 	}
 
@@ -259,9 +311,25 @@ func (h *scrubbingHandler) WithGroup(name string) slog.Handler {
 }
 
 func scrubAttr(a slog.Attr) slog.Attr {
-	if a.Value.Kind() == slog.KindString {
+	a.Value = a.Value.Resolve()
+	switch a.Value.Kind() {
+	case slog.KindString:
 		s := strings.NewReplacer("\r", "", "\n", "").Replace(a.Value.String())
 		return slog.String(a.Key, httpplatform.ScrubPII(s))
+	case slog.KindGroup:
+		group := a.Value.Group()
+		cleaned := make([]slog.Attr, len(group))
+		for i, child := range group {
+			cleaned[i] = scrubAttr(child)
+		}
+		return slog.Attr{Key: a.Key, Value: slog.GroupValue(cleaned...)}
+	case slog.KindAny:
+		if a.Value.Any() == nil {
+			return a
+		}
+		s := strings.NewReplacer("\r", "", "\n", "").Replace(fmt.Sprint(a.Value.Any()))
+		return slog.String(a.Key, httpplatform.ScrubPII(s))
+	default:
+		return a
 	}
-	return a
 }

@@ -37,6 +37,10 @@ func TestIAMMigrationSQLInvariants(t *testing.T) {
 		"trg_immutable_btg_revocations",
 		"trg_immutable_btg_dpo_reviews",
 		"trg_immutable_security_violations",
+		"trg_no_truncate_btg_events",
+		"clinical.patient_access_policies",
+		"clinical.dpjp_cosign_approvals",
+		"grace_approved_by <> practitioner_id",
 		"ENABLE ROW LEVEL SECURITY",
 		"FORCE ROW LEVEL SECURITY",
 		"GRANT SELECT, INSERT ON audit.btg_events TO simrs_app;",
@@ -260,5 +264,102 @@ func TestIAMMigrationLiveRLSBtgImmutabilityAndConstraints(t *testing.T) {
 		_, dViolErr := adminPool.Exec(ctx, `DELETE FROM audit.security_violations WHERE violation_id = $1`, violationID)
 		require.ErrorAs(t, dViolErr, &pgErr)
 		require.Equal(t, "42501", pgErr.Code)
+
+		_, tBtgErr := adminPool.Exec(ctx, `TRUNCATE TABLE audit.btg_events`)
+		require.ErrorAs(t, tBtgErr, &pgErr)
+		require.Equal(t, "42501", pgErr.Code)
 	}
+
+	// Verify hardened practitioner credential CHECK constraints (blank STR, self-approved grace)
+	var credCheckErr *pgconn.PgError
+	err = db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f1.FacilityID, ActorID: practitionerID}, func(ctx context.Context, tx pgx.Tx) error {
+		_, cErr := q.WithTx(tx).UpsertPractitionerCredential(ctx, sqlcgen.UpsertPractitionerCredentialParams{
+			FacilityID:     f1.FacilityID,
+			PractitionerID: uuid.Must(uuid.NewV7()),
+			StrNumber:      "   ",
+			SipNumber:      "SIP-999",
+			SipValidUntil:  pgtype.Date{Time: now.AddDate(1, 0, 0), Valid: true},
+			IsActive:       true,
+		})
+		return cErr
+	})
+	require.ErrorAs(t, err, &credCheckErr)
+	require.Equal(t, "23514", credCheckErr.Code)
+
+	err = db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f1.FacilityID, ActorID: practitionerID}, func(ctx context.Context, tx pgx.Tx) error {
+		selfID := uuid.Must(uuid.NewV7())
+		_, cErr := q.WithTx(tx).UpsertPractitionerCredential(ctx, sqlcgen.UpsertPractitionerCredentialParams{
+			FacilityID:       f1.FacilityID,
+			PractitionerID:   selfID,
+			StrNumber:        "STR-999",
+			SipNumber:        "SIP-999",
+			SipValidUntil:    pgtype.Date{Time: now.AddDate(1, 0, 0), Valid: true},
+			GracePeriodUntil: pgtype.Date{Time: now.AddDate(0, 0, 7), Valid: true},
+			GraceApprovedBy:  uuid.NullUUID{UUID: selfID, Valid: true},
+			IsActive:         true,
+		})
+		return cErr
+	})
+	require.ErrorAs(t, err, &credCheckErr)
+	require.Equal(t, "23514", credCheckErr.Code)
+
+	// Verify clinical.patient_access_policies & clinical.dpjp_cosign_approvals RLS + immutability
+	unitPrimary := uuid.Must(uuid.NewV7())
+	ppdsID := uuid.Must(uuid.NewV7())
+	dpjpID := uuid.Must(uuid.NewV7())
+	var approvalID uuid.UUID
+	err = db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f1.FacilityID, ActorID: dpjpID}, func(ctx context.Context, tx pgx.Tx) error {
+		qt := q.WithTx(tx)
+		_, pErr := qt.UpsertPatientAccessPolicy(ctx, sqlcgen.UpsertPatientAccessPolicyParams{
+			FacilityID:      f1.FacilityID,
+			PatientID:       patientID,
+			PrimaryUnitID:   unitPrimary,
+			CareTeamUnitIds: []uuid.UUID{unitPrimary},
+			Ds4pSensitivity: "R",
+		})
+		require.NoError(t, pErr)
+
+		ap, aErr := qt.InsertDPJPCoSignApproval(ctx, sqlcgen.InsertDPJPCoSignApprovalParams{
+			FacilityID:  f1.FacilityID,
+			PatientID:   patientID,
+			PpdsActorID: ppdsID,
+			DpjpActorID: dpjpID,
+			ExpiresAt:   pgtype.Timestamptz{Time: now.Add(1 * time.Hour), Valid: true},
+		})
+		require.NoError(t, aErr)
+		approvalID = ap.ApprovalID
+
+		approved, cErr := qt.HasValidDPJPCoSignApproval(ctx, sqlcgen.HasValidDPJPCoSignApprovalParams{
+			ApprovalID:  approvalID,
+			FacilityID:  f1.FacilityID,
+			PatientID:   patientID,
+			PpdsActorID: ppdsID,
+			ExpiresAt:   pgtype.Timestamptz{Time: now, Valid: true},
+		})
+		require.NoError(t, cErr)
+		require.True(t, approved)
+		return nil
+	})
+	require.NoError(t, err)
+
+	// F2 cannot see F1 policy or approval (RLS)
+	err = db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f2.FacilityID, ActorID: dpjpID}, func(ctx context.Context, tx pgx.Tx) error {
+		qt := q.WithTx(tx)
+		_, pErr := qt.GetPatientAccessPolicy(ctx, sqlcgen.GetPatientAccessPolicyParams{
+			FacilityID: f1.FacilityID,
+			PatientID:  patientID,
+		})
+		require.ErrorIs(t, pErr, pgx.ErrNoRows)
+		approved, aErr := qt.HasValidDPJPCoSignApproval(ctx, sqlcgen.HasValidDPJPCoSignApprovalParams{
+			ApprovalID:  approvalID,
+			FacilityID:  f1.FacilityID,
+			PatientID:   patientID,
+			PpdsActorID: ppdsID,
+			ExpiresAt:   pgtype.Timestamptz{Time: now, Valid: true},
+		})
+		require.NoError(t, aErr)
+		require.False(t, approved)
+		return nil
+	})
+	require.NoError(t, err)
 }

@@ -16,7 +16,13 @@ resourcePolicy:
         - claim_evidence_reader
       condition:
         match:
-          expr: request.resource.attr.ds4p_sensitivity in ["N", "R"]
+          any:
+            of:
+              - expr: request.resource.attr.ds4p_sensitivity == "N"
+              - all:
+                  of:
+                    - expr: request.resource.attr.ds4p_sensitivity == "R"
+                    - expr: '"R" in request.principal.attr.ds4p_clearances || "V" in request.principal.attr.ds4p_clearances'
 
     - actions: ["read"]
       effect: EFFECT_ALLOW
@@ -44,19 +50,16 @@ resourcePolicy:
                     - expr: request.resource.attr.ds4p_sensitivity == "V"
                     - expr: '"V" in request.principal.attr.ds4p_clearances'
 
-    - actions: ["create", "update"]
+    - actions: ["create", "update", "sign"]
       effect: EFFECT_ALLOW
       derivedRoles:
         - care_team_member
-      roles:
-        - DPJP
-        - PERAWAT
-        - APOTEKER
-        - PPDS_RESIDEN
       condition:
         match:
           all:
             of:
+              - expr: 'size(request.principal.roles.filter(r, r in ["DPJP", "PERAWAT", "APOTEKER", "RADIOGRAFER", "PPDS_RESIDEN"])) > 0'
+              - expr: '!("READ_ONLY_CLAIM_EVIDENCE" in request.principal.roles)'
               - expr: request.principal.attr.credential_valid == true
               - any:
                   of:
@@ -71,5 +74,5 @@ resourcePolicy:
                           - expr: '"V" in request.principal.attr.ds4p_clearances'
               - any:
                   of:
-                    - expr: '!("PPDS_RESIDEN" in request.principal.roles)'
+                    - expr: '!("PPDS_RESIDEN" in request.principal.roles) || ("DPJP" in request.principal.roles)'
                     - expr: request.resource.attr.has_dpjp_cosign == true

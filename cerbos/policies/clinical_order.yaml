@@ -16,17 +16,20 @@ resourcePolicy:
         - PPDS_RESIDEN
       condition:
         match:
-          expr: request.resource.attr.has_dpjp_cosign != true
+          expr: '!("DPJP" in request.principal.roles) && request.resource.attr.has_dpjp_cosign != true'
 
     - actions: ["create", "order", "sign"]
       effect: EFFECT_ALLOW
       derivedRoles:
         - care_team_member
-        - credentialed_clinician
       condition:
         match:
-          any:
+          all:
             of:
-              - expr: request.resource.attr.ds4p_sensitivity == "N"
-              - expr: 'request.resource.attr.ds4p_sensitivity == "R" && ("R" in request.principal.attr.ds4p_clearances || "V" in request.principal.attr.ds4p_clearances)'
-              - expr: 'request.resource.attr.ds4p_sensitivity == "V" && "V" in request.principal.attr.ds4p_clearances'
+              - expr: 'size(request.principal.roles.filter(r, r in ["DPJP", "PERAWAT", "APOTEKER", "RADIOGRAFER", "PPDS_RESIDEN"])) > 0'
+              - expr: request.principal.attr.credential_valid == true
+              - any:
+                  of:
+                    - expr: request.resource.attr.ds4p_sensitivity == "N"
+                    - expr: 'request.resource.attr.ds4p_sensitivity == "R" && ("R" in request.principal.attr.ds4p_clearances || "V" in request.principal.attr.ds4p_clearances)'
+                    - expr: 'request.resource.attr.ds4p_sensitivity == "V" && "V" in request.principal.attr.ds4p_clearances'

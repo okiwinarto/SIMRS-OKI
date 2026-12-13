@@ -28,10 +28,11 @@
   "webAuthnPolicyRpId": "iam.internal.local",
   "webAuthnPolicyAttestationConveyancePreference": "direct",
   "webAuthnPolicyAuthenticatorAttachment": "cross-platform",
-  "webAuthnPolicyRequireResidentKey": "No",
+  "webAuthnPolicyRequireResidentKey": "Preferred",
   "webAuthnPolicyUserVerificationRequirement": "required",
   "webAuthnPolicyPasswordlessRpEntityName": "SIMRS UOBK RSD Sidawangi Tap-and-Go",
   "webAuthnPolicyPasswordlessSignatureAlgorithms": ["ES256", "RS256"],
+  "webAuthnPolicyPasswordlessRequireResidentKey": "Yes",
   "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
   "acrLoaMap": {
     "urn:simrs:acr:fido2-stepup": 2
@@ -64,16 +65,47 @@
         "post.logout.redirect.uris": "https://rme.internal.local/*"
       },
       "redirectUris": [
-        "https://rme.internal.local/*",
-        "http://127.0.0.1:5173/*",
-        "http://localhost:5173/*"
+        "https://rme.internal.local/*"
       ],
       "webOrigins": [
-        "https://rme.internal.local",
-        "http://127.0.0.1:5173",
-        "http://localhost:5173"
+        "https://rme.internal.local"
       ],
       "protocolMappers": [
+        {
+          "name": "simrs-core-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "simrs-core-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "amr",
+            "claim.name": "amr",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
         {
           "name": "facility_ids",
           "protocol": "openid-connect",

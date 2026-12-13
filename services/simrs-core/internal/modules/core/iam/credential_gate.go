@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,7 +15,18 @@ import (
 
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db/sqlcgen"
+	httpplatform "github.com/rsd-sidawangi/simrs-core/internal/platform/http"
 )
+
+var wibLocation = loadWIBLocation()
+
+func loadWIBLocation() *time.Location {
+	loc, err := time.LoadLocation("Asia/Jakarta")
+	if err != nil {
+		return time.FixedZone("WIB", 7*3600)
+	}
+	return loc
+}
 
 // ClinicalActionKind enumerates clinical actions guarded by CredentialGate.
 type ClinicalActionKind string
@@ -107,23 +120,32 @@ func (g *CredentialGate) Check(ctx context.Context, facilityID, practitionerID u
 		return g.blockAndLog(ctx, facilityID, practitionerID, action, "CREDENTIAL_EXPIRED_OR_INACTIVE", "Status kredensial praktisi dinonaktifkan oleh HRIS / Komite Profesi")
 	}
 
-	today := dateOnlyUTC(now)
+	if strings.TrimSpace(cred.STRNumber) == "" || strings.TrimSpace(cred.SIPNumber) == "" {
+		return g.blockAndLog(ctx, facilityID, practitionerID, action, "CREDENTIAL_INCOMPLETE", "Nomor STR atau SIP praktisi kosong; harap lengkapi berkas di HRIS")
+	}
 
-	if cred.STRValidUntil != nil && today.After(dateOnlyUTC(*cred.STRValidUntil)) {
+	today := dateOnlyWIB(now)
+
+	if cred.STRValidUntil != nil && today.After(dateOnlyWIB(*cred.STRValidUntil)) {
 		return g.blockAndLog(ctx, facilityID, practitionerID, action, "CREDENTIAL_EXPIRED_OR_INACTIVE", "Masa berlaku STR telah habis; eksekusi klinis/TTE diblokir")
 	}
 
-	if cred.RKKValidUntil != nil && today.After(dateOnlyUTC(*cred.RKKValidUntil)) {
+	if cred.RKKValidUntil != nil && today.After(dateOnlyWIB(*cred.RKKValidUntil)) {
 		return g.blockAndLog(ctx, facilityID, practitionerID, action, "CREDENTIAL_EXPIRED_OR_INACTIVE", "Masa berlaku RKK/SPK telah habis; harap perbarui kredensialing Komite Profesi")
 	}
 
-	sipValid := !cred.SIPValidUntil.IsZero() && !today.After(dateOnlyUTC(cred.SIPValidUntil))
+	sipValid := !cred.SIPValidUntil.IsZero() && !today.After(dateOnlyWIB(cred.SIPValidUntil))
+	selfApprovedGrace := cred.GraceApprovedBy != nil && *cred.GraceApprovedBy == practitionerID
 	graceValid := cred.GracePeriodUntil != nil &&
 		cred.GraceApprovedBy != nil &&
 		*cred.GraceApprovedBy != uuid.Nil &&
-		!today.After(dateOnlyUTC(*cred.GracePeriodUntil))
+		!selfApprovedGrace &&
+		!today.After(dateOnlyWIB(*cred.GracePeriodUntil))
 
 	if !sipValid && !graceValid {
+		if selfApprovedGrace {
+			return g.blockAndLog(ctx, facilityID, practitionerID, action, "CREDENTIAL_EXPIRED_OR_INACTIVE", "Masa berlaku SIP telah habis; persetujuan grace period oleh diri sendiri ditolak (wajib Direktur)")
+		}
 		return g.blockAndLog(ctx, facilityID, practitionerID, action, "CREDENTIAL_EXPIRED_OR_INACTIVE", "Masa berlaku SIP telah habis tanpa grace period resmi Direktur; silakan perbarui SIP/RKK")
 	}
 
@@ -156,9 +178,9 @@ func (g *CredentialGate) blockAndLog(ctx context.Context, facilityID, practition
 	}
 }
 
-func dateOnlyUTC(t time.Time) time.Time {
-	u := t.UTC()
-	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+func dateOnlyWIB(t time.Time) time.Time {
+	wib := t.In(wibLocation)
+	return time.Date(wib.Year(), wib.Month(), wib.Day(), 0, 0, 0, 0, wibLocation)
 }
 
 // PGCredentialStore reads core.practitioner_credentials using RLS-scoped WithTenantTx.
@@ -237,24 +259,60 @@ func (l *PGViolationLogger) LogViolation(ctx context.Context, rec SecurityViolat
 		actorNull = uuid.NullUUID{UUID: *rec.ActorID, Valid: true}
 		actorCtxID = *rec.ActorID
 	}
+
+	cleanPath := httpplatform.ScrubPII(strings.TrimSpace(rec.ResourcePath))
+	if cleanPath == "" {
+		cleanPath = "/"
+	}
+	cleanMethod := strings.ToUpper(strings.TrimSpace(rec.HttpMethod))
+	if cleanMethod == "" {
+		cleanMethod = "UNKNOWN"
+	}
+	cleanDetail := httpplatform.ScrubPII(strings.TrimSpace(rec.DetailSanitized))
+	if cleanDetail == "" {
+		cleanDetail = rec.ViolationCode
+	}
+	cleanCorr := clampRunes(httpplatform.ScrubPII(strings.TrimSpace(rec.CorrelationID)), 128)
 	var corrText pgtype.Text
-	if rec.CorrelationID != "" {
-		corrText = pgtype.Text{String: rec.CorrelationID, Valid: true}
+	if cleanCorr != "" {
+		corrText = pgtype.Text{String: cleanCorr, Valid: true}
 	}
 
-	return db.WithTenantTx(ctx, l.pool, db.TenantContext{
+	err := db.WithTenantTx(ctx, l.pool, db.TenantContext{
 		FacilityID: rec.FacilityID,
 		ActorID:    actorCtxID,
 	}, func(ctx context.Context, tx pgx.Tx) error {
-		_, err := sqlcgen.New(tx).InsertSecurityViolation(ctx, sqlcgen.InsertSecurityViolationParams{
+		_, qErr := sqlcgen.New(tx).InsertSecurityViolation(ctx, sqlcgen.InsertSecurityViolationParams{
 			FacilityID:      rec.FacilityID,
 			ActorID:         actorNull,
 			ViolationCode:   rec.ViolationCode,
-			ResourcePath:    rec.ResourcePath,
-			HttpMethod:      rec.HttpMethod,
-			DetailSanitized: rec.DetailSanitized,
+			ResourcePath:    cleanPath,
+			HttpMethod:      cleanMethod,
+			DetailSanitized: cleanDetail,
 			CorrelationID:   corrText,
 		})
-		return err
+		return qErr
 	})
+	if err != nil {
+		slog.ErrorContext(ctx, "gagal menulis security violation ledger",
+			"facility_id", rec.FacilityID.String(),
+			"violation_code", rec.ViolationCode,
+			"error", httpplatform.ScrubPII(err.Error()),
+		)
+	}
+	return err
+}
+
+func clampRunes(s string, max int) string {
+	if max <= 0 {
+		return ""
+	}
+	n := 0
+	for i := range s {
+		if n == max {
+			return s[:i]
+		}
+		n++
+	}
+	return s
 }

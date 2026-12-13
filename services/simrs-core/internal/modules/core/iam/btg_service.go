@@ -29,6 +29,7 @@ var (
 	ErrStepUpRequired  = errors.New("step-up FIDO2/NFC diperlukan sebelum aktivasi Break-the-Glass")
 	ErrInvalidBTGInput = errors.New("parameter aktivasi Break-the-Glass tidak valid")
 	ErrBTGForbidden    = errors.New("aktor tidak berwenang pada operasi Break-the-Glass")
+	ErrBTGNotFound     = errors.New("grant Break-the-Glass tidak ditemukan")
 )
 
 type BTGActivateRequest struct {
@@ -99,6 +100,25 @@ func (s *BTGService) Activate(ctx context.Context, principal *Principal, req BTG
 		PatientID:    req.PatientID,
 	})
 	if err != nil || !decision.Allowed {
+		if s.violationLogger != nil {
+			actorCopy := principal.ActorID
+			code := "BTG_ACTIVATE_FORBIDDEN"
+			detail := "aktor tidak berwenang mengaktifkan Break-the-Glass"
+			if err == nil && decision.ReasonCode != "" {
+				code = decision.ReasonCode
+			}
+			if err == nil && decision.ReasonDetail != "" {
+				detail = decision.ReasonDetail
+			}
+			_ = s.violationLogger.LogViolation(ctx, SecurityViolationRecord{
+				FacilityID:      principal.ActiveFacilityID,
+				ActorID:         &actorCopy,
+				ViolationCode:   code,
+				ResourcePath:    "/api/v1/iam/break-the-glass",
+				HttpMethod:      "POST",
+				DetailSanitized: detail,
+			})
+		}
 		return BTGActivateResult{}, ErrBTGForbidden
 	}
 
@@ -223,7 +243,7 @@ func (s *BTGService) ValidateActiveGrant(ctx context.Context, facilityID, actorI
 
 // RevokeGrant enables DPO_PPDP to terminate an active Break-the-Glass grant prior to TTL expiry.
 func (s *BTGService) RevokeGrant(ctx context.Context, dpoPrincipal *Principal, btgID uuid.UUID, reason string) error {
-	if s == nil || s.pool == nil || dpoPrincipal == nil || btgID == uuid.Nil {
+	if s == nil || s.pool == nil || dpoPrincipal == nil || dpoPrincipal.ActiveFacilityID == uuid.Nil || dpoPrincipal.ActorID == uuid.Nil || btgID == uuid.Nil {
 		return ErrBTGForbidden
 	}
 	dec, err := s.pdp.Evaluate(ctx, AccessRequest{
@@ -233,6 +253,21 @@ func (s *BTGService) RevokeGrant(ctx context.Context, dpoPrincipal *Principal, b
 		FacilityID:   dpoPrincipal.ActiveFacilityID,
 	})
 	if err != nil || !dec.Allowed {
+		if s.violationLogger != nil {
+			actorCopy := dpoPrincipal.ActorID
+			code := "BTG_REVOKE_FORBIDDEN"
+			if err == nil && dec.ReasonCode != "" {
+				code = dec.ReasonCode
+			}
+			_ = s.violationLogger.LogViolation(ctx, SecurityViolationRecord{
+				FacilityID:      dpoPrincipal.ActiveFacilityID,
+				ActorID:         &actorCopy,
+				ViolationCode:   code,
+				ResourcePath:    "/api/v1/iam/break-the-glass/" + btgID.String() + "/revoke",
+				HttpMethod:      "POST",
+				DetailSanitized: "upaya pencabutan Break-the-Glass tanpa otoritas DPO/PPDP",
+			})
+		}
 		return ErrBTGForbidden
 	}
 	cleanReason := strings.TrimSpace(reason)
@@ -243,7 +278,17 @@ func (s *BTGService) RevokeGrant(ctx context.Context, dpoPrincipal *Principal, b
 		FacilityID: dpoPrincipal.ActiveFacilityID,
 		ActorID:    dpoPrincipal.ActorID,
 	}, func(ctx context.Context, tx pgx.Tx) error {
-		_, rErr := sqlcgen.New(tx).InsertBTGRevocation(ctx, sqlcgen.InsertBTGRevocationParams{
+		q := sqlcgen.New(tx)
+		if _, gErr := q.GetBTGEventByID(ctx, sqlcgen.GetBTGEventByIDParams{
+			FacilityID: dpoPrincipal.ActiveFacilityID,
+			BtgID:      btgID,
+		}); gErr != nil {
+			if errors.Is(gErr, pgx.ErrNoRows) {
+				return ErrBTGNotFound
+			}
+			return gErr
+		}
+		_, rErr := q.InsertBTGRevocation(ctx, sqlcgen.InsertBTGRevocationParams{
 			FacilityID: dpoPrincipal.ActiveFacilityID,
 			BtgID:      btgID,
 			RevokedBy:  dpoPrincipal.ActorID,
@@ -255,7 +300,7 @@ func (s *BTGService) RevokeGrant(ctx context.Context, dpoPrincipal *Principal, b
 
 // RecordDPOReview appends an immutable DPO forensic review verdict (< 24h SLA).
 func (s *BTGService) RecordDPOReview(ctx context.Context, dpoPrincipal *Principal, btgID uuid.UUID, verdict, notes string) error {
-	if s == nil || s.pool == nil || dpoPrincipal == nil || btgID == uuid.Nil {
+	if s == nil || s.pool == nil || dpoPrincipal == nil || dpoPrincipal.ActiveFacilityID == uuid.Nil || dpoPrincipal.ActorID == uuid.Nil || btgID == uuid.Nil {
 		return ErrBTGForbidden
 	}
 	dec, err := s.pdp.Evaluate(ctx, AccessRequest{
@@ -265,6 +310,21 @@ func (s *BTGService) RecordDPOReview(ctx context.Context, dpoPrincipal *Principa
 		FacilityID:   dpoPrincipal.ActiveFacilityID,
 	})
 	if err != nil || !dec.Allowed {
+		if s.violationLogger != nil {
+			actorCopy := dpoPrincipal.ActorID
+			code := "BTG_REVIEW_FORBIDDEN"
+			if err == nil && dec.ReasonCode != "" {
+				code = dec.ReasonCode
+			}
+			_ = s.violationLogger.LogViolation(ctx, SecurityViolationRecord{
+				FacilityID:      dpoPrincipal.ActiveFacilityID,
+				ActorID:         &actorCopy,
+				ViolationCode:   code,
+				ResourcePath:    "/api/v1/iam/break-the-glass/" + btgID.String() + "/reviews",
+				HttpMethod:      "POST",
+				DetailSanitized: "upaya peninjauan forensik Break-the-Glass tanpa otoritas DPO/PPDP",
+			})
+		}
 		return ErrBTGForbidden
 	}
 	v := strings.ToUpper(strings.TrimSpace(verdict))
@@ -273,16 +333,30 @@ func (s *BTGService) RecordDPOReview(ctx context.Context, dpoPrincipal *Principa
 	default:
 		return fmt.Errorf("%w: verdict audit DPO tidak dikenal", ErrInvalidBTGInput)
 	}
+	cleanNotes := strings.TrimSpace(notes)
+	if v == "UNJUSTIFIED_INCIDENT" && cleanNotes == "" {
+		return fmt.Errorf("%w: catatan investigasi wajib diisi untuk verdict UNJUSTIFIED_INCIDENT", ErrInvalidBTGInput)
+	}
 	return db.WithTenantTx(ctx, s.pool, db.TenantContext{
 		FacilityID: dpoPrincipal.ActiveFacilityID,
 		ActorID:    dpoPrincipal.ActorID,
 	}, func(ctx context.Context, tx pgx.Tx) error {
-		_, rErr := sqlcgen.New(tx).InsertBTGDPOReview(ctx, sqlcgen.InsertBTGDPOReviewParams{
+		q := sqlcgen.New(tx)
+		if _, gErr := q.GetBTGEventByID(ctx, sqlcgen.GetBTGEventByIDParams{
+			FacilityID: dpoPrincipal.ActiveFacilityID,
+			BtgID:      btgID,
+		}); gErr != nil {
+			if errors.Is(gErr, pgx.ErrNoRows) {
+				return ErrBTGNotFound
+			}
+			return gErr
+		}
+		_, rErr := q.InsertBTGDPOReview(ctx, sqlcgen.InsertBTGDPOReviewParams{
 			FacilityID: dpoPrincipal.ActiveFacilityID,
 			BtgID:      btgID,
 			DpoActorID: dpoPrincipal.ActorID,
 			Verdict:    v,
-			Notes:      strings.TrimSpace(notes),
+			Notes:      cleanNotes,
 		})
 		return rErr
 	})

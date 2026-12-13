@@ -113,10 +113,10 @@ func evaluateClinicalAccess(req AccessRequest, kind, action, sensitivity string)
 		return deny("READ_ONLY_MUTATION_FORBIDDEN", "Pelanggaran Red Line #15: Token READ_ONLY_CLAIM_EVIDENCE dilarang melakukan mutasi RME/order.", true)
 	}
 	if p.HasRole("READ_ONLY_CLAIM_EVIDENCE") && !hasClinicalPracticeRole(p) {
-		if sensitivity == "N" || sensitivity == "R" {
+		if sensitivity == "N" || (sensitivity == "R" && p.HasDS4PClearance("R")) {
 			return allow("READ_ONLY_CLAIM_EVIDENCE_ALLOW", "Akses baca bukti klaim diizinkan dalam lingkup episode")
 		}
-		return deny("DS4P_SEGMENT_DENIED", "Segmen DS4P Very Restricted tidak dibuka untuk baca klaim tanpa clearance V", false)
+		return deny("DS4P_SEGMENT_DENIED", "Segmen DS4P ("+sensitivity+") melebihi clearance READ_ONLY_CLAIM_EVIDENCE", false)
 	}
 
 	if !hasClinicalPracticeRole(p) {

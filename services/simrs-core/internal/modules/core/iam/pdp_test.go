@@ -147,6 +147,27 @@ func TestLocalPolicyEngine4DDecisions(t *testing.T) {
 	require.True(t, d5write.RecordSecurityViolation)
 	require.Equal(t, "READ_ONLY_MUTATION_FORBIDDEN", d5write.ReasonCode)
 
+	// 5b) READ_ONLY_CLAIM_EVIDENCE without "R" clearance denied on sensitivity="R"
+	coderNoR := &iam.Principal{
+		ActorID:          uuid.Must(uuid.NewV7()),
+		FacilityIDs:      []uuid.UUID{facID},
+		ActiveFacilityID: facID,
+		Roles:            []string{"READ_ONLY_CLAIM_EVIDENCE"},
+		DS4PClearances:   []string{"N"},
+	}
+	d5noR, err := pdp.Evaluate(context.Background(), iam.AccessRequest{
+		Principal:    coderNoR,
+		ResourceKind: "clinical_record",
+		Action:       "read",
+		FacilityID:   facID,
+		PatientID:    patientID,
+		UnitID:       unitCare,
+		Sensitivity:  "R",
+	})
+	require.NoError(t, err)
+	require.False(t, d5noR.Allowed)
+	require.Equal(t, "DS4P_SEGMENT_DENIED", d5noR.ReasonCode)
+
 	// 6) PPDS_RESIDEN ordering/signing requires Co-Sign DPJP (Red Line #14)
 	ppds := &iam.Principal{
 		ActorID:          uuid.Must(uuid.NewV7()),
@@ -242,6 +263,16 @@ func TestCerbosHTTPClientFailClosed(t *testing.T) {
 	decOK, err := clientOK.Evaluate(context.Background(), req)
 	require.NoError(t, err)
 	require.True(t, decOK.Allowed)
+
+	// 3) Cross-facility BOLA blocked BEFORE contacting Cerbos server
+	otherFac := uuid.Must(uuid.NewV7())
+	reqCross := req
+	reqCross.FacilityID = otherFac
+	decCross, err := clientOK.Evaluate(context.Background(), reqCross)
+	require.NoError(t, err)
+	require.False(t, decCross.Allowed)
+	require.Equal(t, "CROSS_FACILITY_BOLA", decCross.ReasonCode)
+	require.True(t, decCross.RecordSecurityViolation)
 }
 
 func TestCerbosYAMLPoliciesParseAndContainMandatoryRules(t *testing.T) {
@@ -263,6 +294,24 @@ func TestCerbosYAMLPoliciesParseAndContainMandatoryRules(t *testing.T) {
 		var parsed map[string]any
 		require.NoError(t, yaml.Unmarshal(raw, &parsed), "invalid YAML in %s", name)
 		require.Equal(t, "api.cerbos.dev/v1", parsed["apiVersion"])
+
+		if rp, ok := parsed["resourcePolicy"].(map[string]any); ok {
+			if rules, ok := rp["rules"].([]any); ok {
+				for _, rRaw := range rules {
+					rule, _ := rRaw.(map[string]any)
+					if rule["effect"] == "EFFECT_ALLOW" {
+						derived, hasDerived := rule["derivedRoles"].([]any)
+						roles, hasRoles := rule["roles"].([]any)
+						require.False(t, hasDerived && hasRoles, "%s rule mixes derivedRoles and roles (OR bypass risk)", name)
+						if hasDerived {
+							require.LessOrEqual(t, len(derived), 1, "%s rule lists >1 derivedRoles (OR bypass risk)", name)
+						}
+						_ = roles
+					}
+				}
+			}
+		}
+
 		combinedText += string(raw)
 	}
 

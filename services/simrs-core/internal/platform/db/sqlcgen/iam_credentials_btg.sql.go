@@ -63,6 +63,74 @@ func (q *Queries) GetActiveBTGEvent(ctx context.Context, arg GetActiveBTGEventPa
 	return i, err
 }
 
+const getBTGEventByID = `-- name: GetBTGEventByID :one
+SELECT btg_id, facility_id, actor_id, patient_id, reason_code, granted_minutes, expires_at, created_at
+FROM audit.btg_events
+WHERE facility_id = $1
+  AND btg_id = $2
+LIMIT 1
+`
+
+type GetBTGEventByIDParams struct {
+	FacilityID uuid.UUID `json:"facility_id"`
+	BtgID      uuid.UUID `json:"btg_id"`
+}
+
+type GetBTGEventByIDRow struct {
+	BtgID          uuid.UUID          `json:"btg_id"`
+	FacilityID     uuid.UUID          `json:"facility_id"`
+	ActorID        uuid.UUID          `json:"actor_id"`
+	PatientID      uuid.UUID          `json:"patient_id"`
+	ReasonCode     string             `json:"reason_code"`
+	GrantedMinutes int32              `json:"granted_minutes"`
+	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+}
+
+func (q *Queries) GetBTGEventByID(ctx context.Context, arg GetBTGEventByIDParams) (GetBTGEventByIDRow, error) {
+	row := q.db.QueryRow(ctx, getBTGEventByID, arg.FacilityID, arg.BtgID)
+	var i GetBTGEventByIDRow
+	err := row.Scan(
+		&i.BtgID,
+		&i.FacilityID,
+		&i.ActorID,
+		&i.PatientID,
+		&i.ReasonCode,
+		&i.GrantedMinutes,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getPatientAccessPolicy = `-- name: GetPatientAccessPolicy :one
+SELECT policy_id, facility_id, patient_id, primary_unit_id, care_team_unit_ids, ds4p_sensitivity, updated_at
+FROM clinical.patient_access_policies
+WHERE facility_id = $1
+  AND patient_id = $2
+LIMIT 1
+`
+
+type GetPatientAccessPolicyParams struct {
+	FacilityID uuid.UUID `json:"facility_id"`
+	PatientID  uuid.UUID `json:"patient_id"`
+}
+
+func (q *Queries) GetPatientAccessPolicy(ctx context.Context, arg GetPatientAccessPolicyParams) (ClinicalPatientAccessPolicy, error) {
+	row := q.db.QueryRow(ctx, getPatientAccessPolicy, arg.FacilityID, arg.PatientID)
+	var i ClinicalPatientAccessPolicy
+	err := row.Scan(
+		&i.PolicyID,
+		&i.FacilityID,
+		&i.PatientID,
+		&i.PrimaryUnitID,
+		&i.CareTeamUnitIds,
+		&i.Ds4pSensitivity,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getPractitionerCredential = `-- name: GetPractitionerCredential :one
 SELECT credential_id, facility_id, practitioner_id, str_number, str_valid_until, sip_number, sip_valid_until, rkk_spk_doc_id, rkk_valid_until, grace_period_until, grace_approved_by, is_radiator_ppr, is_active, created_at, updated_at
 FROM core.practitioner_credentials
@@ -97,6 +165,39 @@ func (q *Queries) GetPractitionerCredential(ctx context.Context, arg GetPractiti
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const hasValidDPJPCoSignApproval = `-- name: HasValidDPJPCoSignApproval :one
+SELECT EXISTS (
+    SELECT 1
+    FROM clinical.dpjp_cosign_approvals
+    WHERE approval_id = $1
+      AND facility_id = $2
+      AND patient_id = $3
+      AND ppds_actor_id = $4
+      AND expires_at > $5
+) AS approved
+`
+
+type HasValidDPJPCoSignApprovalParams struct {
+	ApprovalID  uuid.UUID          `json:"approval_id"`
+	FacilityID  uuid.UUID          `json:"facility_id"`
+	PatientID   uuid.UUID          `json:"patient_id"`
+	PpdsActorID uuid.UUID          `json:"ppds_actor_id"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) HasValidDPJPCoSignApproval(ctx context.Context, arg HasValidDPJPCoSignApprovalParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasValidDPJPCoSignApproval,
+		arg.ApprovalID,
+		arg.FacilityID,
+		arg.PatientID,
+		arg.PpdsActorID,
+		arg.ExpiresAt,
+	)
+	var approved bool
+	err := row.Scan(&approved)
+	return approved, err
 }
 
 const insertBTGDPOReview = `-- name: InsertBTGDPOReview :one
@@ -260,6 +361,48 @@ func (q *Queries) InsertBTGRevocation(ctx context.Context, arg InsertBTGRevocati
 	return i, err
 }
 
+const insertDPJPCoSignApproval = `-- name: InsertDPJPCoSignApproval :one
+INSERT INTO clinical.dpjp_cosign_approvals (
+    facility_id,
+    patient_id,
+    ppds_actor_id,
+    dpjp_actor_id,
+    expires_at
+) VALUES (
+    $1, $2, $3, $4, $5
+)
+RETURNING approval_id, facility_id, patient_id, ppds_actor_id, dpjp_actor_id, expires_at, created_at
+`
+
+type InsertDPJPCoSignApprovalParams struct {
+	FacilityID  uuid.UUID          `json:"facility_id"`
+	PatientID   uuid.UUID          `json:"patient_id"`
+	PpdsActorID uuid.UUID          `json:"ppds_actor_id"`
+	DpjpActorID uuid.UUID          `json:"dpjp_actor_id"`
+	ExpiresAt   pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) InsertDPJPCoSignApproval(ctx context.Context, arg InsertDPJPCoSignApprovalParams) (ClinicalDpjpCosignApproval, error) {
+	row := q.db.QueryRow(ctx, insertDPJPCoSignApproval,
+		arg.FacilityID,
+		arg.PatientID,
+		arg.PpdsActorID,
+		arg.DpjpActorID,
+		arg.ExpiresAt,
+	)
+	var i ClinicalDpjpCosignApproval
+	err := row.Scan(
+		&i.ApprovalID,
+		&i.FacilityID,
+		&i.PatientID,
+		&i.PpdsActorID,
+		&i.DpjpActorID,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertOutboxEvent = `-- name: InsertOutboxEvent :one
 INSERT INTO interop_outbox.outbox_events (
     facility_id,
@@ -362,6 +505,53 @@ func (q *Queries) InsertSecurityViolation(ctx context.Context, arg InsertSecurit
 		&i.ActorID,
 		&i.ViolationCode,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const upsertPatientAccessPolicy = `-- name: UpsertPatientAccessPolicy :one
+INSERT INTO clinical.patient_access_policies (
+    facility_id,
+    patient_id,
+    primary_unit_id,
+    care_team_unit_ids,
+    ds4p_sensitivity
+) VALUES (
+    $1, $2, $3, $4, $5
+)
+ON CONFLICT (facility_id, patient_id) DO UPDATE SET
+    primary_unit_id = EXCLUDED.primary_unit_id,
+    care_team_unit_ids = EXCLUDED.care_team_unit_ids,
+    ds4p_sensitivity = EXCLUDED.ds4p_sensitivity,
+    updated_at = now()
+RETURNING policy_id, facility_id, patient_id, primary_unit_id, care_team_unit_ids, ds4p_sensitivity, updated_at
+`
+
+type UpsertPatientAccessPolicyParams struct {
+	FacilityID      uuid.UUID   `json:"facility_id"`
+	PatientID       uuid.UUID   `json:"patient_id"`
+	PrimaryUnitID   uuid.UUID   `json:"primary_unit_id"`
+	CareTeamUnitIds []uuid.UUID `json:"care_team_unit_ids"`
+	Ds4pSensitivity string      `json:"ds4p_sensitivity"`
+}
+
+func (q *Queries) UpsertPatientAccessPolicy(ctx context.Context, arg UpsertPatientAccessPolicyParams) (ClinicalPatientAccessPolicy, error) {
+	row := q.db.QueryRow(ctx, upsertPatientAccessPolicy,
+		arg.FacilityID,
+		arg.PatientID,
+		arg.PrimaryUnitID,
+		arg.CareTeamUnitIds,
+		arg.Ds4pSensitivity,
+	)
+	var i ClinicalPatientAccessPolicy
+	err := row.Scan(
+		&i.PolicyID,
+		&i.FacilityID,
+		&i.PatientID,
+		&i.PrimaryUnitID,
+		&i.CareTeamUnitIds,
+		&i.Ds4pSensitivity,
+		&i.UpdatedAt,
 	)
 	return i, err
 }

@@ -35,7 +35,12 @@ func NewCerbosHTTPClient(baseURL string) (*CerbosHTTPClient, error) {
 	cleanBase := strings.TrimRight(parsed.String(), "/")
 	return &CerbosHTTPClient{
 		checkURL: cleanBase + "/api/check/resources",
-		client:   &http.Client{Timeout: 3 * time.Second},
+		client: &http.Client{
+			Timeout: 3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}, nil
 }
 
@@ -73,6 +78,15 @@ func (c *CerbosHTTPClient) Evaluate(ctx context.Context, req AccessRequest) (Pol
 	if c == nil || req.Principal == nil {
 		return deny("PDP_UNAVAILABLE_FAIL_CLOSED", "Cerbos client atau principal belum siap", false), errors.New("cerbos client or principal nil")
 	}
+	if req.FacilityID == uuid.Nil || !req.Principal.HasFacility(req.FacilityID) ||
+		(req.Principal.ActiveFacilityID != uuid.Nil && req.Principal.ActiveFacilityID != req.FacilityID) {
+		return deny("CROSS_FACILITY_BOLA", "Akses lintas fasilitas ditolak", true), nil
+	}
+
+	activeFac := req.Principal.ActiveFacilityID
+	if activeFac == uuid.Nil && len(req.Principal.FacilityIDs) > 0 {
+		activeFac = req.Principal.FacilityIDs[0]
+	}
 
 	action := nonEmptyAction(req.Action)
 	resourceID := req.PatientID.String()
@@ -86,7 +100,7 @@ func (c *CerbosHTTPClient) Evaluate(ctx context.Context, req AccessRequest) (Pol
 			ID:    req.Principal.ActorID.String(),
 			Roles: slicesCloneOrEmpty(req.Principal.Roles),
 			Attr: map[string]any{
-				"active_facility_id": req.FacilityID.String(),
+				"active_facility_id": activeFac.String(),
 				"unit_ids":           stringsFromUUIDs(req.Principal.UnitIDs),
 				"ds4p_clearances":    slicesCloneOrEmpty(req.Principal.DS4PClearances),
 				"credential_valid":   req.CredentialValid,
@@ -99,11 +113,12 @@ func (c *CerbosHTTPClient) Evaluate(ctx context.Context, req AccessRequest) (Pol
 					Kind: req.ResourceKind,
 					ID:   resourceID,
 					Attr: map[string]any{
-						"facility_id":      req.FacilityID.String(),
-						"unit_id":          req.UnitID.String(),
-						"ds4p_sensitivity": req.Sensitivity,
-						"has_active_btg":   req.HasActiveBTG,
-						"has_dpjp_cosign":  req.HasDPJPCoSign,
+						"facility_id":        req.FacilityID.String(),
+						"unit_id":            req.UnitID.String(),
+						"care_team_unit_ids": stringsFromUUIDs(req.CareTeamUnitIDs),
+						"ds4p_sensitivity":   req.Sensitivity,
+						"has_active_btg":     req.HasActiveBTG,
+						"has_dpjp_cosign":    req.HasDPJPCoSign,
 					},
 				},
 				Actions: []string{action},

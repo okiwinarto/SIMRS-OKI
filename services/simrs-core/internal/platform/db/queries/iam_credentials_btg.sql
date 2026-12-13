@@ -117,3 +117,57 @@ INSERT INTO interop_outbox.outbox_events (
     $1, $2, $3, $4, $5
 )
 RETURNING event_id, facility_id, aggregate_type, aggregate_id, event_type, status, created_at;
+
+-- name: GetBTGEventByID :one
+SELECT btg_id, facility_id, actor_id, patient_id, reason_code, granted_minutes, expires_at, created_at
+FROM audit.btg_events
+WHERE facility_id = $1
+  AND btg_id = $2
+LIMIT 1;
+
+-- name: UpsertPatientAccessPolicy :one
+INSERT INTO clinical.patient_access_policies (
+    facility_id,
+    patient_id,
+    primary_unit_id,
+    care_team_unit_ids,
+    ds4p_sensitivity
+) VALUES (
+    $1, $2, $3, $4, $5
+)
+ON CONFLICT (facility_id, patient_id) DO UPDATE SET
+    primary_unit_id = EXCLUDED.primary_unit_id,
+    care_team_unit_ids = EXCLUDED.care_team_unit_ids,
+    ds4p_sensitivity = EXCLUDED.ds4p_sensitivity,
+    updated_at = now()
+RETURNING policy_id, facility_id, patient_id, primary_unit_id, care_team_unit_ids, ds4p_sensitivity, updated_at;
+
+-- name: GetPatientAccessPolicy :one
+SELECT policy_id, facility_id, patient_id, primary_unit_id, care_team_unit_ids, ds4p_sensitivity, updated_at
+FROM clinical.patient_access_policies
+WHERE facility_id = $1
+  AND patient_id = $2
+LIMIT 1;
+
+-- name: InsertDPJPCoSignApproval :one
+INSERT INTO clinical.dpjp_cosign_approvals (
+    facility_id,
+    patient_id,
+    ppds_actor_id,
+    dpjp_actor_id,
+    expires_at
+) VALUES (
+    $1, $2, $3, $4, $5
+)
+RETURNING approval_id, facility_id, patient_id, ppds_actor_id, dpjp_actor_id, expires_at, created_at;
+
+-- name: HasValidDPJPCoSignApproval :one
+SELECT EXISTS (
+    SELECT 1
+    FROM clinical.dpjp_cosign_approvals
+    WHERE approval_id = $1
+      AND facility_id = $2
+      AND patient_id = $3
+      AND ppds_actor_id = $4
+      AND expires_at > $5
+) AS approved;

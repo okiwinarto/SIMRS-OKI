@@ -25,7 +25,6 @@ import (
 	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/iam"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db/sqlcgen"
-	httpplatform "github.com/rsd-sidawangi/simrs-core/internal/platform/http"
 )
 
 func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
@@ -50,7 +49,8 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 
 	const issuer = "https://iam.internal.local/realms/rsd-sidawangi"
 	const audience = "simrs-core-api"
-	verifier := iam.NewOIDCVerifier(issuer, audience, provider)
+	verifier, err := iam.NewOIDCVerifier(issuer, audience, provider)
+	require.NoError(t, err)
 
 	q := sqlcgen.New(pool)
 	s1 := uuid.Must(uuid.NewV7()).String()[28:36]
@@ -75,17 +75,19 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 	unitIGD := uuid.Must(uuid.NewV7())
 	unitPoli := uuid.Must(uuid.NewV7())
 	dpjpID := uuid.Must(uuid.NewV7())
+	ppdsID := uuid.Must(uuid.NewV7())
 	expiredDocID := uuid.Must(uuid.NewV7())
 	coderID := uuid.Must(uuid.NewV7())
 	dpoID := uuid.Must(uuid.NewV7())
 	patientA := uuid.Must(uuid.NewV7())
-	patientB := uuid.Must(uuid.NewV7())
+	patientPoliR := uuid.Must(uuid.NewV7())
+	patientHIV := uuid.Must(uuid.NewV7())
 	direkturID := uuid.Must(uuid.NewV7())
 
 	baseNow := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	currentNow := baseNow
 
-	// Seed credentials in F1
+	// Seed credentials & authoritative patient access policies in F1
 	err = db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f1.FacilityID, ActorID: dpjpID}, func(ctx context.Context, tx pgx.Tx) error {
 		qt := q.WithTx(tx)
 		_, e1 := qt.UpsertPractitionerCredential(ctx, sqlcgen.UpsertPractitionerCredentialParams{
@@ -108,7 +110,45 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 			IsRadiatorPpr:  false,
 			IsActive:       true,
 		})
-		return e2
+		require.NoError(t, e2)
+
+		_, e3 := qt.UpsertPractitionerCredential(ctx, sqlcgen.UpsertPractitionerCredentialParams{
+			FacilityID:     f1.FacilityID,
+			PractitionerID: ppdsID,
+			StrNumber:      "STR-PPDS-01",
+			SipNumber:      "SIP-PPDS-01",
+			SipValidUntil:  pgtype.Date{Time: baseNow.AddDate(1, 0, 0), Valid: true},
+			IsRadiatorPpr:  false,
+			IsActive:       true,
+		})
+		require.NoError(t, e3)
+
+		_, p1Err := qt.UpsertPatientAccessPolicy(ctx, sqlcgen.UpsertPatientAccessPolicyParams{
+			FacilityID:      f1.FacilityID,
+			PatientID:       patientA,
+			PrimaryUnitID:   unitIGD,
+			CareTeamUnitIds: []uuid.UUID{unitIGD},
+			Ds4pSensitivity: "N",
+		})
+		require.NoError(t, p1Err)
+
+		_, p2Err := qt.UpsertPatientAccessPolicy(ctx, sqlcgen.UpsertPatientAccessPolicyParams{
+			FacilityID:      f1.FacilityID,
+			PatientID:       patientPoliR,
+			PrimaryUnitID:   unitPoli,
+			CareTeamUnitIds: []uuid.UUID{unitPoli},
+			Ds4pSensitivity: "R",
+		})
+		require.NoError(t, p2Err)
+
+		_, p3Err := qt.UpsertPatientAccessPolicy(ctx, sqlcgen.UpsertPatientAccessPolicyParams{
+			FacilityID:      f1.FacilityID,
+			PatientID:       patientHIV,
+			PrimaryUnitID:   unitPoli,
+			CareTeamUnitIds: []uuid.UUID{unitPoli},
+			Ds4pSensitivity: "V",
+		})
+		return p3Err
 	})
 	require.NoError(t, err)
 
@@ -116,14 +156,17 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 	credGate := iam.NewCredentialGate(iam.NewPGCredentialStore(pool), violLogger)
 	pdp := iam.NewLocalPolicyEngine()
 	btgSvc := iam.NewBTGService(pool, pdp, violLogger)
+	accessMetaStore := iam.NewPGPatientAccessMetadataStore(pool)
+	coSignStore := iam.NewPGCoSignVerificationStore(pool)
 
 	router := chi.NewRouter()
-	router.Use(httpplatform.PatientContextGuard())
 	iam.MountRoutes(router, iam.RouterConfig{
 		Verifier:        verifier,
 		PDP:             pdp,
 		CredGate:        credGate,
 		BTG:             btgSvc,
+		AccessMetadata:  accessMetaStore,
+		CoSignVerifier:  coSignStore,
 		ViolationLogger: violLogger,
 		Now:             func() time.Time { return currentNow },
 	})
@@ -184,32 +227,94 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 	rec401 := doReq(http.MethodGet, "/api/v1/iam/me", expiredTok, f1.FacilityID, uuid.Nil, "", nil)
 	require.Equal(t, http.StatusUnauthorized, rec401.Code)
 
-	// 2. Cross-facility BOLA -> 403
+	// 2b. Unauthenticated Idempotency-Key attempt returns 401 and must NOT poison authenticated replay
+	const sharedIdempKey = "idem-shared-order-001"
+	unauthReq := httptest.NewRequest(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", bytes.NewBufferString(`{"action_kind":"CPOE_ORDER","summary":"Uji"}`))
+	unauthReq.Header.Set("X-Facility-Id", f1.FacilityID.String())
+	unauthReq.Header.Set("X-Context-Patient-Id", patientA.String())
+	unauthReq.Header.Set("Idempotency-Key", sharedIdempKey)
+	unauthReq.Header.Set("Content-Type", "application/json")
+	unauthRec := httptest.NewRecorder()
+	router.ServeHTTP(unauthRec, unauthReq)
+	require.Equal(t, http.StatusUnauthorized, unauthRec.Code)
+
 	dpjpTok := signToken(dpjpID, []string{"DPJP"}, []uuid.UUID{unitIGD}, []string{"N"}, false, 0, false)
+	authIdemReq := httptest.NewRequest(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", bytes.NewBufferString(`{"action_kind":"CPOE_ORDER","summary":"Uji"}`))
+	authIdemReq.Header.Set("Authorization", "Bearer "+dpjpTok)
+	authIdemReq.Header.Set("X-Facility-Id", f1.FacilityID.String())
+	authIdemReq.Header.Set("X-Context-Patient-Id", patientA.String())
+	authIdemReq.Header.Set("Idempotency-Key", sharedIdempKey)
+	authIdemReq.Header.Set("Content-Type", "application/json")
+	authIdemRec := httptest.NewRecorder()
+	router.ServeHTTP(authIdemRec, authIdemReq)
+	require.Equal(t, http.StatusCreated, authIdemRec.Code)
+
+	// 2c. Cross-facility BOLA -> 403
 	recBOLA := doReq(http.MethodGet, "/api/v1/iam/me", dpjpTok, fOther.FacilityID, uuid.Nil, "", nil)
 	require.Equal(t, http.StatusForbidden, recBOLA.Code)
 
-	// 3. Non-care-team & DS4P R/V -> 403
-	recOutUnit := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientA.String()+"/records?unit_id="+unitPoli.String()+"&sensitivity=N", dpjpTok, f1.FacilityID, uuid.Nil, "", nil)
+	// 3. Server-side unit & DS4P R/V enforcement (client query tampering ?unit_id=&sensitivity=N is ignored!)
+	recOutUnit := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientPoliR.String()+"/records?unit_id="+unitIGD.String()+"&sensitivity=N", dpjpTok, f1.FacilityID, uuid.Nil, "", nil)
 	require.Equal(t, http.StatusForbidden, recOutUnit.Code)
 
-	recDS4P := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientA.String()+"/records?unit_id="+unitIGD.String()+"&sensitivity=V", dpjpTok, f1.FacilityID, uuid.Nil, "", nil)
+	recDS4P := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientHIV.String()+"/records?unit_id="+unitIGD.String()+"&sensitivity=N", dpjpTok, f1.FacilityID, uuid.Nil, "", nil)
 	require.Equal(t, http.StatusForbidden, recDS4P.Code)
 
-	// 4. READ_ONLY_CLAIM_EVIDENCE: read R allowed (200), clinical order denied (403)
+	// 4. READ_ONLY_CLAIM_EVIDENCE: read R allowed (200), read V denied (403), clinical order denied (403)
 	coderTok := signToken(coderID, []string{"READ_ONLY_CLAIM_EVIDENCE"}, nil, []string{"N", "R"}, false, 0, false)
-	recCoderRead := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientA.String()+"/records?unit_id="+unitPoli.String()+"&sensitivity=R", coderTok, f1.FacilityID, uuid.Nil, "", nil)
+	recCoderRead := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientPoliR.String()+"/records", coderTok, f1.FacilityID, uuid.Nil, "", nil)
 	require.Equal(t, http.StatusOK, recCoderRead.Code)
 
-	recCoderWrite := doReq(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", coderTok, f1.FacilityID, patientA, "", map[string]any{
-		"unit_id": unitPoli, "sensitivity": "N", "summary": "Percobaan mutasi order oleh koder",
+	recCoderReadV := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientHIV.String()+"/records?sensitivity=N", coderTok, f1.FacilityID, uuid.Nil, "", nil)
+	require.Equal(t, http.StatusForbidden, recCoderReadV.Code)
+
+	recCoderWrite := doReq(http.MethodPost, "/api/v1/clinical/patients/"+patientPoliR.String()+"/orders", coderTok, f1.FacilityID, patientPoliR, "", map[string]any{
+		"summary": "Percobaan mutasi order oleh koder",
 	})
 	require.Equal(t, http.StatusForbidden, recCoderWrite.Code)
+
+	// 4b. action_kind CLINICAL_READ on POST /orders must fail fast with 400 Bad Request
+	recBadAction := doReq(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", dpjpTok, f1.FacilityID, patientA, "", map[string]any{
+		"action_kind": "CLINICAL_READ",
+		"summary":     "Bypass credential gate via CLINICAL_READ",
+	})
+	require.Equal(t, http.StatusBadRequest, recBadAction.Code)
+
+	// 4c. PPDS Co-Sign DB verification: fake co_signed_by_dpjp_id -> 403, real DB approval -> 201
+	ppdsTok := signToken(ppdsID, []string{"PPDS_RESIDEN"}, []uuid.UUID{unitIGD}, []string{"N"}, false, 0, false)
+	fakeApprovalID := uuid.Must(uuid.NewV7())
+	recPPDSFakeCoSign := doReq(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", ppdsTok, f1.FacilityID, patientA, "", map[string]any{
+		"action_kind":          "CPOE_ORDER",
+		"co_signed_by_dpjp_id": fakeApprovalID,
+		"summary":              "Order PPDS dengan UUID co-sign palsu",
+	})
+	require.Equal(t, http.StatusForbidden, recPPDSFakeCoSign.Code)
+
+	var approvalRow sqlcgen.ClinicalDpjpCosignApproval
+	err = db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f1.FacilityID, ActorID: dpjpID}, func(ctx context.Context, tx pgx.Tx) error {
+		var aErr error
+		approvalRow, aErr = q.WithTx(tx).InsertDPJPCoSignApproval(ctx, sqlcgen.InsertDPJPCoSignApprovalParams{
+			FacilityID:  f1.FacilityID,
+			PatientID:   patientA,
+			PpdsActorID: ppdsID,
+			DpjpActorID: dpjpID,
+			ExpiresAt:   pgtype.Timestamptz{Time: baseNow.Add(30 * time.Minute), Valid: true},
+		})
+		return aErr
+	})
+	require.NoError(t, err)
+
+	recPPDSRealCoSign := doReq(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", ppdsTok, f1.FacilityID, patientA, "", map[string]any{
+		"action_kind":          "CPOE_ORDER",
+		"co_signed_by_dpjp_id": approvalRow.ApprovalID,
+		"summary":              "Order PPDS terverifikasi approval DB DPJP",
+	})
+	require.Equal(t, http.StatusCreated, recPPDSRealCoSign.Code)
 
 	// 5. Credential Gate: Expired SIP blocks order (403), then Direktur grace period unlocks (201)
 	expTok := signToken(expiredDocID, []string{"DPJP"}, []uuid.UUID{unitIGD}, []string{"N"}, false, 0, false)
 	recExpOrder := doReq(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", expTok, f1.FacilityID, patientA, "", map[string]any{
-		"unit_id": unitIGD, "sensitivity": "N", "action_kind": "PRESCRIBE_NARCOTIC", "summary": "Morfin 2mg IV",
+		"action_kind": "PRESCRIBE_NARCOTIC", "summary": "Morfin 2mg IV",
 	})
 	require.Equal(t, http.StatusForbidden, recExpOrder.Code)
 
@@ -229,14 +334,14 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 	require.NoError(t, err)
 
 	recGraceOrder := doReq(http.MethodPost, "/api/v1/clinical/patients/"+patientA.String()+"/orders", expTok, f1.FacilityID, patientA, "", map[string]any{
-		"unit_id": unitIGD, "sensitivity": "N", "action_kind": "PRESCRIBE_NARCOTIC", "summary": "Morfin 2mg IV",
+		"action_kind": "PRESCRIBE_NARCOTIC", "summary": "Morfin 2mg IV",
 	})
 	require.Equal(t, http.StatusCreated, recGraceOrder.Code)
 
 	// 6. Break-the-Glass full lifecycle:
 	// 6a. Without Step-Up MFA -> 403
-	recBTGNoStep := doReq(http.MethodPost, "/api/v1/iam/break-the-glass", dpjpTok, f1.FacilityID, patientA, "", map[string]any{
-		"patient_id":       patientA,
+	recBTGNoStep := doReq(http.MethodPost, "/api/v1/iam/break-the-glass", dpjpTok, f1.FacilityID, patientHIV, "", map[string]any{
+		"patient_id":       patientHIV,
 		"reason_code":      "CODE_BLUE",
 		"reason_detail":    "Pasien henti napas di ruang Poli Paru butuh resusitasi.",
 		"duration_minutes": 30,
@@ -245,17 +350,17 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 
 	// 6b. With FIDO2 Step-Up but invalid duration (15 min < 30) -> 400
 	stepUpTok := signToken(dpjpID, []string{"DPJP"}, []uuid.UUID{unitIGD}, []string{"N"}, true, -1*time.Minute, false)
-	recBTGBadDur := doReq(http.MethodPost, "/api/v1/iam/break-the-glass", stepUpTok, f1.FacilityID, patientA, "", map[string]any{
-		"patient_id":       patientA,
+	recBTGBadDur := doReq(http.MethodPost, "/api/v1/iam/break-the-glass", stepUpTok, f1.FacilityID, patientHIV, "", map[string]any{
+		"patient_id":       patientHIV,
 		"reason_code":      "CODE_BLUE",
 		"reason_detail":    "Pasien henti napas di ruang Poli Paru butuh resusitasi.",
 		"duration_minutes": 15,
 	})
 	require.Equal(t, http.StatusBadRequest, recBTGBadDur.Code)
 
-	// 6c. Valid Step-Up BTG -> 201 + outbox DPO alert + unlocks patientA DS4P V, stays 403 on patientB, expires after 31m
-	recBTGOK := doReq(http.MethodPost, "/api/v1/iam/break-the-glass", stepUpTok, f1.FacilityID, patientA, "", map[string]any{
-		"patient_id":       patientA,
+	// 6c. Valid Step-Up BTG -> 201 + outbox DPO alert + unlocks patientHIV DS4P V, stays 403 on patientPoliR, expires after 31m
+	recBTGOK := doReq(http.MethodPost, "/api/v1/iam/break-the-glass", stepUpTok, f1.FacilityID, patientHIV, "", map[string]any{
+		"patient_id":       patientHIV,
 		"reason_code":      "CODE_BLUE",
 		"reason_detail":    "Code Blue di lantai 2 membutuhkan akses riwayat alergi dan status HIV/OAT pasien segera.",
 		"duration_minutes": 30,
@@ -282,29 +387,48 @@ func TestIAMEndToEndLivePG18HTTPFlows(t *testing.T) {
 		require.GreaterOrEqual(t, violCount, 3)
 	}
 
-	// Unlocks patientA V segment on non-care unit
-	recPatABTG := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientA.String()+"/records?unit_id="+unitPoli.String()+"&sensitivity=V", dpjpTok, f1.FacilityID, uuid.Nil, btgResp.BTGID.String(), nil)
-	require.Equal(t, http.StatusOK, recPatABTG.Code)
+	// Unlocks patientHIV V segment on non-care unit via BTG grant
+	recPatHIVBTG := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientHIV.String()+"/records", dpjpTok, f1.FacilityID, uuid.Nil, btgResp.BTGID.String(), nil)
+	require.Equal(t, http.StatusOK, recPatHIVBTG.Code)
 
-	// Remains blocked on patientB!
-	recPatBBTG := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientB.String()+"/records?unit_id="+unitPoli.String()+"&sensitivity=V", dpjpTok, f1.FacilityID, uuid.Nil, btgResp.BTGID.String(), nil)
-	require.Equal(t, http.StatusForbidden, recPatBBTG.Code)
+	// Remains blocked on patientPoliR!
+	recPatPoliBTG := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientPoliR.String()+"/records", dpjpTok, f1.FacilityID, uuid.Nil, btgResp.BTGID.String(), nil)
+	require.Equal(t, http.StatusForbidden, recPatPoliBTG.Code)
 
 	// Advance clock 31 minutes -> BTG TTL expired -> 403!
 	currentNow = baseNow.Add(31 * time.Minute)
-	recExpiredBTG := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientA.String()+"/records?unit_id="+unitPoli.String()+"&sensitivity=V", dpjpTok, f1.FacilityID, uuid.Nil, btgResp.BTGID.String(), nil)
+	recExpiredBTG := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientHIV.String()+"/records", dpjpTok, f1.FacilityID, uuid.Nil, btgResp.BTGID.String(), nil)
 	require.Equal(t, http.StatusForbidden, recExpiredBTG.Code)
 
-	// Verify DPO_PPDP review & revoke succeeds cleanly
+	// 7. DPO HTTP Endpoints: non-DPO rejected (403), empty notes on UNJUSTIFIED_INCIDENT rejected (400), DPO review (201) + revoke (200) -> grant immediately invalid
 	currentNow = baseNow
-	dpoPrincipal := &iam.Principal{
-		ActorID:          dpoID,
-		FacilityIDs:      []uuid.UUID{f1.FacilityID},
-		ActiveFacilityID: f1.FacilityID,
-		Roles:            []string{"DPO_PPDP"},
-	}
-	require.NoError(t, btgSvc.RecordDPOReview(ctx, dpoPrincipal, btgResp.BTGID, "JUSTIFIED", "Verifikasi rekaman Code Blue valid < 24 jam."))
-	require.NoError(t, btgSvc.RevokeGrant(ctx, dpoPrincipal, btgResp.BTGID, "Penanganan kegawatdaruratan selesai."))
+	dpoTok := signToken(dpoID, []string{"DPO_PPDP"}, nil, []string{"N"}, false, 0, false)
+
+	recNonDPORevoke := doReq(http.MethodPost, "/api/v1/iam/break-the-glass/"+btgResp.BTGID.String()+"/revoke", dpjpTok, f1.FacilityID, uuid.Nil, "", map[string]any{
+		"reason": "DPJP mencoba cabut sendiri",
+	})
+	require.Equal(t, http.StatusForbidden, recNonDPORevoke.Code)
+
+	recBadUnjustified := doReq(http.MethodPost, "/api/v1/iam/break-the-glass/"+btgResp.BTGID.String()+"/reviews", dpoTok, f1.FacilityID, uuid.Nil, "", map[string]any{
+		"verdict": "UNJUSTIFIED_INCIDENT",
+		"notes":   "   ",
+	})
+	require.Equal(t, http.StatusBadRequest, recBadUnjustified.Code)
+
+	recDPOReview := doReq(http.MethodPost, "/api/v1/iam/break-the-glass/"+btgResp.BTGID.String()+"/reviews", dpoTok, f1.FacilityID, uuid.Nil, "", map[string]any{
+		"verdict": "JUSTIFIED",
+		"notes":   "Verifikasi rekaman Code Blue valid < 24 jam via HTTP endpoint DPO.",
+	})
+	require.Equal(t, http.StatusCreated, recDPOReview.Code)
+
+	recDPORevoke := doReq(http.MethodPost, "/api/v1/iam/break-the-glass/"+btgResp.BTGID.String()+"/revoke", dpoTok, f1.FacilityID, uuid.Nil, "", map[string]any{
+		"reason": "Penanganan kegawatdaruratan selesai via DPO HTTP.",
+	})
+	require.Equal(t, http.StatusOK, recDPORevoke.Code)
+
+	// Revoked grant must no longer unlock patientHIV even within TTL window
+	recAfterRevoke := doReq(http.MethodGet, "/api/v1/clinical/patients/"+patientHIV.String()+"/records", dpjpTok, f1.FacilityID, uuid.Nil, btgResp.BTGID.String(), nil)
+	require.Equal(t, http.StatusForbidden, recAfterRevoke.Code)
 }
 
 func uuidSliceToStrings(ids []uuid.UUID) []string {

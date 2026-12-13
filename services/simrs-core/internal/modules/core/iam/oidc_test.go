@@ -81,7 +81,13 @@ func TestOIDCVerifierRS256ES256AndRejectsAlgConfusion(t *testing.T) {
 
 	issuer := "https://iam.internal.local/realms/rsd-sidawangi"
 	aud := "simrs-core-api"
-	verifier := iam.NewOIDCVerifier(issuer, aud, provider)
+	verifier, err := iam.NewOIDCVerifier(issuer, aud, provider)
+	require.NoError(t, err)
+
+	_, err = iam.NewOIDCVerifier("", aud, provider)
+	require.Error(t, err)
+	_, err = iam.NewOIDCVerifier(issuer, "", provider)
+	require.Error(t, err)
 
 	facID := uuid.Must(uuid.NewV7())
 	actorID := uuid.Must(uuid.NewV7())
@@ -154,7 +160,8 @@ func TestOIDCMiddlewareBlocksMissingAuthAndCrossFacilityBOLA(t *testing.T) {
 
 	issuer := "https://iam.internal.local/realms/rsd-sidawangi"
 	aud := "simrs-core-api"
-	verifier := iam.NewOIDCVerifier(issuer, aud, provider)
+	verifier, err := iam.NewOIDCVerifier(issuer, aud, provider)
+	require.NoError(t, err)
 	spyLog := &spyViolationLogger{}
 
 	facAllowed := uuid.Must(uuid.NewV7())
@@ -198,13 +205,128 @@ func TestOIDCMiddlewareBlocksMissingAuthAndCrossFacilityBOLA(t *testing.T) {
 	require.Len(t, spyLog.events, 1)
 	require.Equal(t, "CROSS_FACILITY_BOLA", spyLog.events[0].ViolationCode)
 
-	// 3) Matching facility -> 200
+	// 3) Matching facility + case-insensitive Bearer prefix -> 200
 	reqOK := httptest.NewRequest(http.MethodGet, "/api/v1/iam/me", nil)
-	reqOK.Header.Set("Authorization", "Bearer "+bearer)
+	reqOK.Header.Set("Authorization", "bearer "+bearer)
 	reqOK.Header.Set("X-Facility-Id", facAllowed.String())
 	recOK := httptest.NewRecorder()
 	handler.ServeHTTP(recOK, reqOK)
 	require.Equal(t, http.StatusOK, recOK.Code)
+}
+
+func TestOIDCVerifierHardeningRejectsMissingAuthTimeWeakRSAAndP384(t *testing.T) {
+	t.Parallel()
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	ecP384, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	require.NoError(t, err)
+	ecP384Raw, err := ecP384.Bytes()
+	require.NoError(t, err)
+	coord384 := (len(ecP384Raw) - 1) / 2
+
+	weakRSA, err := rsa.GenerateKey(rand.Reader, 1024) // #nosec G403 -- intentionally generating weak 1024-bit RSA key to verify JWKS rejection
+	require.NoError(t, err)
+
+	jwksSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		keys := []map[string]any{
+			{
+				"kid": "rsa-2048",
+				"kty": "RSA",
+				"alg": "RS256",
+				"use": "sig",
+				"n":   base64.RawURLEncoding.EncodeToString(rsaKey.N.Bytes()),
+				"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(rsaKey.PublicKey.E)).Bytes()),
+			},
+			{
+				"kid": "rsa-1024-weak",
+				"kty": "RSA",
+				"alg": "RS256",
+				"use": "sig",
+				"n":   base64.RawURLEncoding.EncodeToString(weakRSA.N.Bytes()),
+				"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(weakRSA.PublicKey.E)).Bytes()),
+			},
+			{
+				"kid": "ec-p384",
+				"kty": "EC",
+				"alg": "ES256",
+				"use": "sig",
+				"crv": "P-384",
+				"x":   base64.RawURLEncoding.EncodeToString(ecP384Raw[1 : 1+coord384]),
+				"y":   base64.RawURLEncoding.EncodeToString(ecP384Raw[1+coord384:]),
+			},
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": keys})
+	}))
+	defer jwksSrv.Close()
+
+	provider, err := iam.NewJWKSKeyProvider(jwksSrv.URL, false)
+	require.NoError(t, err)
+	verifier, err := iam.NewOIDCVerifier("https://iam.internal.local/realms/rsd-sidawangi", "simrs-core-api", provider)
+	require.NoError(t, err)
+
+	now := time.Now().UTC()
+	sub := uuid.Must(uuid.NewV7()).String()
+
+	// Missing auth_time -> AuthTime stays zero -> ValidateStepUp fails even with fresh iat
+	noAuthTime := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"iss": "https://iam.internal.local/realms/rsd-sidawangi",
+		"aud": "simrs-core-api",
+		"sub": sub,
+		"acr": iam.StepUpACR,
+		"amr": []string{"hwk"},
+		"iat": now.Unix(),
+		"exp": now.Add(5 * time.Minute).Unix(),
+	})
+	noAuthTime.Header["kid"] = "rsa-2048"
+	s1, err := noAuthTime.SignedString(rsaKey)
+	require.NoError(t, err)
+	p1, err := verifier.VerifyToken(context.Background(), s1)
+	require.NoError(t, err)
+	require.Error(t, iam.ValidateStepUp(p1, now, 5*time.Minute))
+
+	// Malformed practitioner_id claim rejected
+	badPrac := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"iss":             "https://iam.internal.local/realms/rsd-sidawangi",
+		"aud":             "simrs-core-api",
+		"sub":             sub,
+		"practitioner_id": "not-a-uuid",
+		"exp":             now.Add(5 * time.Minute).Unix(),
+	})
+	badPrac.Header["kid"] = "rsa-2048"
+	s2, err := badPrac.SignedString(rsaKey)
+	require.NoError(t, err)
+	_, err = verifier.VerifyToken(context.Background(), s2)
+	require.Error(t, err)
+
+	// 1024-bit RSA key & P-384 key rejected from JWKS
+	tokWeak := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
+		"iss": "https://iam.internal.local/realms/rsd-sidawangi",
+		"aud": "simrs-core-api",
+		"sub": sub,
+		"exp": now.Add(5 * time.Minute).Unix(),
+	})
+	tokWeak.Header["kid"] = "rsa-1024-weak"
+	sWeak, err := tokWeak.SignedString(weakRSA)
+	require.NoError(t, err)
+	_, err = verifier.VerifyToken(context.Background(), sWeak)
+	require.Error(t, err)
+
+	_, err = provider.KeyForToken(context.Background(), "ec-p384")
+	require.Error(t, err)
+
+	tok384 := jwt.NewWithClaims(jwt.SigningMethodES384, jwt.MapClaims{
+		"iss": "https://iam.internal.local/realms/rsd-sidawangi",
+		"aud": "simrs-core-api",
+		"sub": sub,
+		"exp": now.Add(5 * time.Minute).Unix(),
+	})
+	tok384.Header["kid"] = "ec-p384"
+	s384, err := tok384.SignedString(ecP384)
+	require.NoError(t, err)
+	_, err = verifier.VerifyToken(context.Background(), s384)
+	require.Error(t, err)
 }
 
 func TestValidateStepUpRequiresFreshFIDO2OrNFC(t *testing.T) {
