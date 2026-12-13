@@ -1,0 +1,45 @@
+apiVersion: api.cerbos.dev/v1
+derivedRoles:
+  name: simrs_derived_roles
+  definitions:
+    - name: care_team_member
+      parentRoles: ["DPJP", "PERAWAT", "APOTEKER", "ANALIS_LAB", "RADIOGRAFER", "PPDS_RESIDEN"]
+      condition:
+        match:
+          all:
+            of:
+              - expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+              - expr: request.resource.attr.unit_id in request.principal.attr.unit_ids
+
+    - name: active_btg_holder
+      parentRoles: ["DPJP", "PERAWAT", "APOTEKER", "PPDS_RESIDEN"]
+      condition:
+        match:
+          all:
+            of:
+              - expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+              - expr: request.resource.attr.has_active_btg == true
+
+    - name: credentialed_clinician
+      parentRoles: ["DPJP", "PERAWAT", "APOTEKER", "RADIOGRAFER", "PPDS_RESIDEN"]
+      condition:
+        match:
+          expr: request.principal.attr.credential_valid == true
+
+    - name: claim_evidence_reader
+      parentRoles: ["READ_ONLY_CLAIM_EVIDENCE"]
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - name: ds4p_restricted_cleared
+      parentRoles: ["DPJP", "PERAWAT", "APOTEKER", "PPDS_RESIDEN", "READ_ONLY_CLAIM_EVIDENCE"]
+      condition:
+        match:
+          expr: '"R" in request.principal.attr.ds4p_clearances || "V" in request.principal.attr.ds4p_clearances'
+
+    - name: ds4p_very_restricted_cleared
+      parentRoles: ["DPJP", "PERAWAT"]
+      condition:
+        match:
+          expr: '"V" in request.principal.attr.ds4p_clearances'

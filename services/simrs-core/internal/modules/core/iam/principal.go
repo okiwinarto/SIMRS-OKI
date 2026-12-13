@@ -72,12 +72,21 @@ func (p *Principal) HasDS4PClearance(level string) bool {
 		return false
 	}
 	target := strings.ToUpper(strings.TrimSpace(level))
-	if target == "" || target == "N" {
+	switch target {
+	case "", "N":
 		return true
+	case "R":
+		return slices.ContainsFunc(p.DS4PClearances, func(c string) bool {
+			u := strings.ToUpper(strings.TrimSpace(c))
+			return u == "R" || u == "V"
+		})
+	case "V":
+		return slices.ContainsFunc(p.DS4PClearances, func(c string) bool {
+			return strings.EqualFold(strings.TrimSpace(c), "V")
+		})
+	default:
+		return false
 	}
-	return slices.ContainsFunc(p.DS4PClearances, func(c string) bool {
-		return strings.EqualFold(strings.TrimSpace(c), target)
-	})
 }
 
 type principalCtxKey struct{}

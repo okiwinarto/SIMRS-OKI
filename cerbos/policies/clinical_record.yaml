@@ -1,0 +1,75 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "clinical_record"
+  importDerivedRoles:
+    - simrs_derived_roles
+  rules:
+    - actions: ["create", "update", "sign", "order", "delete"]
+      effect: EFFECT_DENY
+      roles:
+        - READ_ONLY_CLAIM_EVIDENCE
+
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      derivedRoles:
+        - claim_evidence_reader
+      condition:
+        match:
+          expr: request.resource.attr.ds4p_sensitivity in ["N", "R"]
+
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      derivedRoles:
+        - active_btg_holder
+      condition:
+        match:
+          expr: request.resource.attr.ds4p_sensitivity in ["N", "R", "V"]
+
+    - actions: ["read"]
+      effect: EFFECT_ALLOW
+      derivedRoles:
+        - care_team_member
+      condition:
+        match:
+          any:
+            of:
+              - expr: request.resource.attr.ds4p_sensitivity == "N"
+              - all:
+                  of:
+                    - expr: request.resource.attr.ds4p_sensitivity == "R"
+                    - expr: '"R" in request.principal.attr.ds4p_clearances || "V" in request.principal.attr.ds4p_clearances'
+              - all:
+                  of:
+                    - expr: request.resource.attr.ds4p_sensitivity == "V"
+                    - expr: '"V" in request.principal.attr.ds4p_clearances'
+
+    - actions: ["create", "update"]
+      effect: EFFECT_ALLOW
+      derivedRoles:
+        - care_team_member
+      roles:
+        - DPJP
+        - PERAWAT
+        - APOTEKER
+        - PPDS_RESIDEN
+      condition:
+        match:
+          all:
+            of:
+              - expr: request.principal.attr.credential_valid == true
+              - any:
+                  of:
+                    - expr: request.resource.attr.ds4p_sensitivity == "N"
+                    - all:
+                        of:
+                          - expr: request.resource.attr.ds4p_sensitivity == "R"
+                          - expr: '"R" in request.principal.attr.ds4p_clearances || "V" in request.principal.attr.ds4p_clearances'
+                    - all:
+                        of:
+                          - expr: request.resource.attr.ds4p_sensitivity == "V"
+                          - expr: '"V" in request.principal.attr.ds4p_clearances'
+              - any:
+                  of:
+                    - expr: '!("PPDS_RESIDEN" in request.principal.roles)'
+                    - expr: request.resource.attr.has_dpjp_cosign == true

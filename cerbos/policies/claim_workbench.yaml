@@ -1,0 +1,16 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "claim_workbench"
+  importDerivedRoles:
+    - simrs_derived_roles
+  rules:
+    - actions: ["write_cppt", "sign_clinical", "edit_medical_record"]
+      effect: EFFECT_DENY
+      roles:
+        - READ_ONLY_CLAIM_EVIDENCE
+
+    - actions: ["read", "preview", "query_dpjp"]
+      effect: EFFECT_ALLOW
+      derivedRoles:
+        - claim_evidence_reader
