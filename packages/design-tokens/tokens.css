@@ -1,0 +1,95 @@
+:root {
+  /* Typography */
+  --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Surfaces & Borders (Daylight Mode) */
+  --bg-canvas: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --bg-rail: #F1F5F9;
+  --bg-hover: #E2E8F0;
+  --border-hairline: #CBD5E1;
+  --border-subtle: #E2E8F0;
+
+  /* Ink */
+  --text-primary: #0F172A;
+  --text-secondary: #475569;
+  --text-muted: #64748B;
+  --text-on-accent: #FFFFFF;
+
+  /* Sidawangi Brand Accent: Deep Pulmonary Teal */
+  --accent-primary: #0F766E;
+  --accent-hover: #115E59;
+  --accent-soft: #F0FDFA;
+  --accent-border: #99F6E4;
+  --focus-ring: #0F766E;
+
+  /* Clinical Safety & Triage Semantic */
+  --sev-critical-fg: #991B1B;
+  --sev-critical-bg: #FEE2E2;
+  --sev-critical-border: #DC2626;
+  --sev-urgent-fg: #9A3412;
+  --sev-urgent-bg: #FFEDD5;
+  --sev-urgent-border: #EA580C;
+  --sev-warning-fg: #854D0E;
+  --sev-warning-bg: #FEF9C3;
+  --sev-warning-border: #CA8A04;
+  --sev-safe-fg: #166534;
+  --sev-safe-bg: #DCFCE7;
+  --sev-safe-border: #16A34A;
+  --sev-info-fg: #1E40AF;
+  --sev-info-bg: #DBEAFE;
+  --sev-info-border: #2563EB;
+  --dnr-fg: #5B21B6;
+  --dnr-bg: #EDE9FE;
+  --dnr-border: #6D28D9;
+
+  /* Radii & Spacing */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --touch-target-min: 44px;
+}
+
+[data-theme="night-shift"] {
+  /* Surfaces & Borders (Night-Shift Dark-Dim #0F172A) */
+  --bg-canvas: #0F172A;
+  --bg-surface: #1E293B;
+  --bg-rail: #162032;
+  --bg-hover: #334155;
+  --border-hairline: #334155;
+  --border-subtle: #1E293B;
+
+  /* Ink */
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --text-on-accent: #042F2E;
+
+  /* Deep Pulmonary Teal (High-Contrast Dark Mode) */
+  --accent-primary: #2DD4BF;
+  --accent-hover: #5EEAD4;
+  --accent-soft: rgba(19, 78, 74, 0.35);
+  --accent-border: #115E59;
+  --focus-ring: #2DD4BF;
+
+  /* Clinical Safety Semantic (Night-Shift Calibrated) */
+  --sev-critical-fg: #FCA5A5;
+  --sev-critical-bg: #450A0A;
+  --sev-critical-border: #EF4444;
+  --sev-urgent-fg: #FDBA74;
+  --sev-urgent-bg: #431407;
+  --sev-urgent-border: #F97316;
+  --sev-warning-fg: #FDE047;
+  --sev-warning-bg: #422006;
+  --sev-warning-border: #EAB308;
+  --sev-safe-fg: #86EFAC;
+  --sev-safe-bg: #052E16;
+  --sev-safe-border: #22C55E;
+  --sev-info-fg: #93C5FD;
+  --sev-info-bg: #172554;
+  --sev-info-border: #3B82F6;
+  --dnr-fg: #C4B5FD;
+  --dnr-bg: #2E1065;
+  --dnr-border: #8B5CF6;
+}
