@@ -139,6 +139,13 @@ WHERE facility_id = $1
   AND status IN ('ACTIVE', 'DISCHARGE_LOUNGE')
 ORDER BY admitted_at DESC;
 
+-- name: ListAllEncounterIDsByPatient :many
+SELECT encounter_id
+FROM clinical.encounters
+WHERE facility_id = $1
+  AND patient_id = $2
+ORDER BY admitted_at DESC;
+
 -- name: ReassignEncountersByIDs :many
 UPDATE clinical.encounters
 SET patient_id = $3

@@ -53,6 +53,7 @@ type Querier interface {
 	ListActiveBookingsBySlot(ctx context.Context, arg ListActiveBookingsBySlotParams) ([]ListActiveBookingsBySlotRow, error)
 	ListActiveEncountersByPatient(ctx context.Context, arg ListActiveEncountersByPatientParams) ([]ListActiveEncountersByPatientRow, error)
 	ListActivePatientsForProbabilisticMatch(ctx context.Context, facilityID uuid.UUID) ([]ListActivePatientsForProbabilisticMatchRow, error)
+	ListAllEncounterIDsByPatient(ctx context.Context, arg ListAllEncounterIDsByPatientParams) ([]uuid.UUID, error)
 	ListAntrolTaskEventsByBooking(ctx context.Context, arg ListAntrolTaskEventsByBookingParams) ([]ListAntrolTaskEventsByBookingRow, error)
 	ListBedRoomsByFacility(ctx context.Context, facilityID uuid.UUID) ([]CoreBedRoom, error)
 	ListBedsByFacility(ctx context.Context, facilityID uuid.UUID) ([]CoreLocationsBed, error)

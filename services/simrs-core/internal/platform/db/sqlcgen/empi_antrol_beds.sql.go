@@ -1693,6 +1693,39 @@ func (q *Queries) ListActivePatientsForProbabilisticMatch(ctx context.Context, f
 	return items, nil
 }
 
+const listAllEncounterIDsByPatient = `-- name: ListAllEncounterIDsByPatient :many
+SELECT encounter_id
+FROM clinical.encounters
+WHERE facility_id = $1
+  AND patient_id = $2
+ORDER BY admitted_at DESC
+`
+
+type ListAllEncounterIDsByPatientParams struct {
+	FacilityID uuid.UUID `json:"facility_id"`
+	PatientID  uuid.UUID `json:"patient_id"`
+}
+
+func (q *Queries) ListAllEncounterIDsByPatient(ctx context.Context, arg ListAllEncounterIDsByPatientParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listAllEncounterIDsByPatient, arg.FacilityID, arg.PatientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var encounter_id uuid.UUID
+		if err := rows.Scan(&encounter_id); err != nil {
+			return nil, err
+		}
+		items = append(items, encounter_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAntrolTaskEventsByBooking = `-- name: ListAntrolTaskEventsByBooking :many
 SELECT task_event_id, booking_id, kode_booking, task_id, occurred_at, actor_id, outbox_event_id, created_at
 FROM core.antrol_task_events
