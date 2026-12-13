@@ -1,0 +1,77 @@
+name: simrs-sidawangi-staging
+
+# Isolated Staging / UAT stack (100% standalone; zero reference to dev/):
+# - Dedicated simrs_staging DB, simrs_app non-superuser role, OpenBao staging, and Sandbox endpoints.
+
+networks:
+  simrs_internal:
+    driver: bridge
+    internal: true
+  simrs_edge:
+    driver: bridge
+
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: simrs_staging
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${STAGING_PG_SUPER_PASSWORD:?STAGING_PG_SUPER_PASSWORD wajib diset via OpenBao/env staging}
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD:?PG_APP_PASSWORD wajib diset via OpenBao/env staging}
+    networks:
+      - simrs_internal
+    volumes:
+      - ./postgres/init-extensions.sql:/docker-entrypoint-initdb.d/00-init-extensions.sql:ro
+      - ./postgres/01-create-app-role.sh:/docker-entrypoint-initdb.d/01-create-app-role.sh:ro
+      - staging_pg_data:/home/postgres/pgdata/data
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--requirepass", "${STAGING_VALKEY_PASSWORD:?wajib diset}"]
+    networks:
+      - simrs_internal
+
+  nats:
+    image: nats:2-alpine
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data"]
+    networks:
+      - simrs_internal
+    volumes:
+      - staging_nats_data:/data
+
+  flipt:
+    image: flipt/flipt:v1.62.1
+    restart: unless-stopped
+    environment:
+      FLIPT_STORAGE_TYPE: local
+      FLIPT_STORAGE_LOCAL_PATH: /var/opt/flipt
+    networks:
+      - simrs_internal
+    volumes:
+      - ./flipt/features.yml:/var/opt/flipt/default/features.yml:ro
+
+  simrs-core:
+    image: harbor.sidawangi.local/simrs/simrs-core:${SIMRS_IMAGE_TAG:?SIMRS_IMAGE_TAG rilis staging wajib eksplisit}
+    restart: unless-stopped
+    depends_on:
+      - postgres
+      - valkey
+      - nats
+      - flipt
+    environment:
+      SIMRS_ENV: staging
+      SIMRS_FACILITY_ID: ${SIMRS_FACILITY_ID:?wajib diset}
+      PG_DSN: ${STAGING_PG_DSN:?wajib diset}
+      OPENFEATURE_FLIPT_ADDR: http://flipt:8080
+    networks:
+      - simrs_internal
+      - simrs_edge
+    ports:
+      - "127.0.0.1:8082:8080"
+
+volumes:
+  staging_pg_data:
+  staging_nats_data:

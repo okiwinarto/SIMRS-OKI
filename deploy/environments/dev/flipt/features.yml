@@ -1,0 +1,122 @@
+version: "1.3"
+namespace:
+  key: default
+flags:
+  # Wave 2 Quick-Win modules (ADR-005): locked OFF in Wave 1 & until DPIA/Gate-2
+  - key: mod_mcu
+    name: "MCU Korporasi Rebana & Hiperkes"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_executive
+    name: "Klinik Eksekutif Non-JKN"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_travel_vac
+    name: "Travel Medicine & Vaksinasi e-ICV Sinkarkes"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  # 26 Dormant Expansion Modules (ADR-005 / FR-125): locked OFF until Phase 3-4 gates
+  - key: mod_cathlab
+    name: "Cath Lab & Intervensi Kardiovaskular"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_iccu
+    name: "Intensive Coronary Care Unit"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_cardio_diag
+    name: "Diagnostik Kardiologi Non-Invasif Lanjut"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_chemo
+    name: "Kemoterapi & Onkologi Sistemik"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_radiotherapy
+    name: "Radioterapi Onkologi (BAPETEN Gated)"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_mdt
+    name: "Multidisciplinary Tumor Board"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_palliative
+    name: "Perawatan Paliatif & Nyeri"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_nucmed
+    name: "Kedokteran Nuklir & Teranostik"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_btkv
+    name: "Bedah Toraks Kardiak & Vaskular"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_stroke
+    name: "Unit Stroke Terpadu"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_endoscopy
+    name: "Endoskopi Saluran Cerna & ERCP"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_urology
+    name: "Urologi & ESWL"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_dialysis
+    name: "Hemodialisa & CAPD (FRISTA Wajib)"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_sleeplab
+    name: "Sleep Lab & Polisomnografi"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_pft_adv
+    name: "Uji Fungsi Paru Lanjutan (DLCO / Body Box / CPET)"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_genomics
+    name: "Biobank & Genomik Paru BGSi"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_hbot
+    name: "Terapi Oksigen Hiperbarik"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_nicu_picu
+    name: "NICU Level III & PICU Terpadu"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_child_dev
+    name: "Klinik Tumbuh Kembang Anak"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_ivf
+    name: "Fertilitas & Teknologi Reproduksi Berbantu"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_geriatric
+    name: "Geriatri Terpadu"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_wound_aesthetic
+    name: "Perawatan Luka Lanjut & Rekonstruksi"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_transplant
+    name: "Koordinasi Transplantasi Paru/Organ"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_homecare
+    name: "Layanan Home Care & Telemonitoring"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_academic
+    name: "RS Pendidikan (Wajib Co-Sign TTE DPJP)"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false
+  - key: mod_mobile_clinic
+    name: "Mobile Respiratory Bus (LUKS2 + TPM 2.0)"
+    type: BOOLEAN_FLAG_TYPE
+    enabled: false

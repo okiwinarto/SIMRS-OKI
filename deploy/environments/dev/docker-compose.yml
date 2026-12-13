@@ -1,0 +1,88 @@
+name: simrs-sidawangi-dev
+
+services:
+  postgres:
+    image: timescale/timescaledb-ha:pg18
+    container_name: simrs-dev-postgres
+    environment:
+      POSTGRES_DB: simrs_dev
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DEV_PG_SUPER_PASSWORD:-simrs_dev_only_local_super}
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD:-simrs_dev_only_local_app}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./postgres/init-extensions.sql:/docker-entrypoint-initdb.d/00-init-extensions.sql:ro
+      - ./postgres/01-create-app-role.sh:/docker-entrypoint-initdb.d/01-create-app-role.sh:ro
+      - simrs_dev_pg_data:/home/postgres/pgdata/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d simrs_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    container_name: simrs-dev-valkey
+    ports:
+      - "127.0.0.1:${DEV_VALKEY_PORT:-16379}:6379"
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+
+  nats:
+    image: nats:2-alpine
+    container_name: simrs-dev-nats
+    command: ["-js", "-m", "8222", "-sd", "/data"]
+    ports:
+      - "127.0.0.1:4222:4222"
+      - "127.0.0.1:8222:8222"
+    volumes:
+      - simrs_dev_nats_data:/data
+
+  typesense:
+    image: typesense/typesense:30.2
+    container_name: simrs-dev-typesense
+    environment:
+      TYPESENSE_DATA_DIR: /data
+      TYPESENSE_API_KEY: ${DEV_TYPESENSE_KEY:-simrs_dev_only_local_ts}
+    ports:
+      - "127.0.0.1:8108:8108"
+    volumes:
+      - simrs_dev_typesense_data:/data
+
+  openbao:
+    image: openbao/openbao:2
+    container_name: simrs-dev-openbao
+    cap_add:
+      - IPC_LOCK
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ${DEV_BAO_ROOT_TOKEN:-simrs_dev_only_local_bao}
+      BAO_DEV_LISTEN_ADDRESS: "0.0.0.0:8200"
+    ports:
+      - "127.0.0.1:8200:8200"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: simrs-dev-keycloak
+    command: ["start-dev"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: ${DEV_KC_ADMIN_PASSWORD:-simrs_dev_only_local_kc}
+    ports:
+      - "127.0.0.1:8080:8080"
+
+  flipt:
+    image: flipt/flipt:v1.62.1
+    container_name: simrs-dev-flipt
+    environment:
+      FLIPT_STORAGE_TYPE: local
+      FLIPT_STORAGE_LOCAL_PATH: /var/opt/flipt
+      FLIPT_LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./flipt/features.yml:/var/opt/flipt/default/features.yml:ro
+
+volumes:
+  simrs_dev_pg_data:
+  simrs_dev_nats_data:
+  simrs_dev_typesense_data:
