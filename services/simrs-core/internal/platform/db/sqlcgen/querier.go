@@ -13,10 +13,18 @@ import (
 type Querier interface {
 	CreateFacility(ctx context.Context, arg CreateFacilityParams) (CoreFacility, error)
 	CreatePatient(ctx context.Context, arg CreatePatientParams) (CreatePatientRow, error)
+	GetActiveBTGEvent(ctx context.Context, arg GetActiveBTGEventParams) (AuditBtgEvent, error)
 	GetFacilityByID(ctx context.Context, facilityID uuid.UUID) (CoreFacility, error)
+	GetPractitionerCredential(ctx context.Context, arg GetPractitionerCredentialParams) (CorePractitionerCredential, error)
+	InsertBTGDPOReview(ctx context.Context, arg InsertBTGDPOReviewParams) (InsertBTGDPOReviewRow, error)
+	InsertBTGEvent(ctx context.Context, arg InsertBTGEventParams) (InsertBTGEventRow, error)
+	InsertBTGRevocation(ctx context.Context, arg InsertBTGRevocationParams) (AuditBtgRevocation, error)
 	InsertClinicalDocumentVersion(ctx context.Context, arg InsertClinicalDocumentVersionParams) (InsertClinicalDocumentVersionRow, error)
+	InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) (InsertOutboxEventRow, error)
+	InsertSecurityViolation(ctx context.Context, arg InsertSecurityViolationParams) (InsertSecurityViolationRow, error)
 	ListVisibleClinicalDocumentVersions(ctx context.Context) ([]ListVisibleClinicalDocumentVersionsRow, error)
 	UpdateDraftClinicalDocumentContent(ctx context.Context, arg UpdateDraftClinicalDocumentContentParams) (int64, error)
+	UpsertPractitionerCredential(ctx context.Context, arg UpsertPractitionerCredentialParams) (CorePractitionerCredential, error)
 }
 
 var _ Querier = (*Queries)(nil)

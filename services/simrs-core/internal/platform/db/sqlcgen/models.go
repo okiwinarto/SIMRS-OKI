@@ -9,6 +9,111 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AuditBtgDpoReview struct {
+	ReviewID   uuid.UUID          `json:"review_id"`
+	FacilityID uuid.UUID          `json:"facility_id"`
+	BtgID      uuid.UUID          `json:"btg_id"`
+	DpoActorID uuid.UUID          `json:"dpo_actor_id"`
+	Verdict    string             `json:"verdict"`
+	Notes      string             `json:"notes"`
+	ReviewedAt pgtype.Timestamptz `json:"reviewed_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgDpoReviews20262027 struct {
+	ReviewID   uuid.UUID          `json:"review_id"`
+	FacilityID uuid.UUID          `json:"facility_id"`
+	BtgID      uuid.UUID          `json:"btg_id"`
+	DpoActorID uuid.UUID          `json:"dpo_actor_id"`
+	Verdict    string             `json:"verdict"`
+	Notes      string             `json:"notes"`
+	ReviewedAt pgtype.Timestamptz `json:"reviewed_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgDpoReviewsDefault struct {
+	ReviewID   uuid.UUID          `json:"review_id"`
+	FacilityID uuid.UUID          `json:"facility_id"`
+	BtgID      uuid.UUID          `json:"btg_id"`
+	DpoActorID uuid.UUID          `json:"dpo_actor_id"`
+	Verdict    string             `json:"verdict"`
+	Notes      string             `json:"notes"`
+	ReviewedAt pgtype.Timestamptz `json:"reviewed_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgEvent struct {
+	BtgID           uuid.UUID          `json:"btg_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	ActorID         uuid.UUID          `json:"actor_id"`
+	PatientID       uuid.UUID          `json:"patient_id"`
+	ReasonCode      string             `json:"reason_code"`
+	ReasonDetail    string             `json:"reason_detail"`
+	StepUpAcr       string             `json:"step_up_acr"`
+	StepUpAmr       []string           `json:"step_up_amr"`
+	GrantedMinutes  int32              `json:"granted_minutes"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	DpoAlertEventID uuid.UUID          `json:"dpo_alert_event_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgEvents20262027 struct {
+	BtgID           uuid.UUID          `json:"btg_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	ActorID         uuid.UUID          `json:"actor_id"`
+	PatientID       uuid.UUID          `json:"patient_id"`
+	ReasonCode      string             `json:"reason_code"`
+	ReasonDetail    string             `json:"reason_detail"`
+	StepUpAcr       string             `json:"step_up_acr"`
+	StepUpAmr       []string           `json:"step_up_amr"`
+	GrantedMinutes  int32              `json:"granted_minutes"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	DpoAlertEventID uuid.UUID          `json:"dpo_alert_event_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgEventsDefault struct {
+	BtgID           uuid.UUID          `json:"btg_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	ActorID         uuid.UUID          `json:"actor_id"`
+	PatientID       uuid.UUID          `json:"patient_id"`
+	ReasonCode      string             `json:"reason_code"`
+	ReasonDetail    string             `json:"reason_detail"`
+	StepUpAcr       string             `json:"step_up_acr"`
+	StepUpAmr       []string           `json:"step_up_amr"`
+	GrantedMinutes  int32              `json:"granted_minutes"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+	DpoAlertEventID uuid.UUID          `json:"dpo_alert_event_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgRevocation struct {
+	RevocationID uuid.UUID          `json:"revocation_id"`
+	FacilityID   uuid.UUID          `json:"facility_id"`
+	BtgID        uuid.UUID          `json:"btg_id"`
+	RevokedBy    uuid.UUID          `json:"revoked_by"`
+	Reason       string             `json:"reason"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgRevocations20262027 struct {
+	RevocationID uuid.UUID          `json:"revocation_id"`
+	FacilityID   uuid.UUID          `json:"facility_id"`
+	BtgID        uuid.UUID          `json:"btg_id"`
+	RevokedBy    uuid.UUID          `json:"revoked_by"`
+	Reason       string             `json:"reason"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditBtgRevocationsDefault struct {
+	RevocationID uuid.UUID          `json:"revocation_id"`
+	FacilityID   uuid.UUID          `json:"facility_id"`
+	BtgID        uuid.UUID          `json:"btg_id"`
+	RevokedBy    uuid.UUID          `json:"revoked_by"`
+	Reason       string             `json:"reason"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+}
+
 type AuditClaimOptimizationLedger struct {
 	EntrySeq      int64              `json:"entry_seq"`
 	LedgerID      uuid.UUID          `json:"ledger_id"`
@@ -46,6 +151,42 @@ type AuditClaimOptimizationLedgerDefault struct {
 	PrevHash      []byte             `json:"prev_hash"`
 	EntryHash     []byte             `json:"entry_hash"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditSecurityViolation struct {
+	ViolationID     uuid.UUID          `json:"violation_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	ActorID         uuid.NullUUID      `json:"actor_id"`
+	ViolationCode   string             `json:"violation_code"`
+	ResourcePath    string             `json:"resource_path"`
+	HttpMethod      string             `json:"http_method"`
+	DetailSanitized string             `json:"detail_sanitized"`
+	CorrelationID   pgtype.Text        `json:"correlation_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditSecurityViolations20262027 struct {
+	ViolationID     uuid.UUID          `json:"violation_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	ActorID         uuid.NullUUID      `json:"actor_id"`
+	ViolationCode   string             `json:"violation_code"`
+	ResourcePath    string             `json:"resource_path"`
+	HttpMethod      string             `json:"http_method"`
+	DetailSanitized string             `json:"detail_sanitized"`
+	CorrelationID   pgtype.Text        `json:"correlation_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditSecurityViolationsDefault struct {
+	ViolationID     uuid.UUID          `json:"violation_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	ActorID         uuid.NullUUID      `json:"actor_id"`
+	ViolationCode   string             `json:"violation_code"`
+	ResourcePath    string             `json:"resource_path"`
+	HttpMethod      string             `json:"http_method"`
+	DetailSanitized string             `json:"detail_sanitized"`
+	CorrelationID   pgtype.Text        `json:"correlation_id"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
 }
 
 type ClinicalClinicalDocumentVersion struct {
@@ -146,6 +287,24 @@ type CorePatient struct {
 	MergedIntoID  uuid.NullUUID      `json:"merged_into_id"`
 	IsMrX         bool               `json:"is_mr_x"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type CorePractitionerCredential struct {
+	CredentialID     uuid.UUID          `json:"credential_id"`
+	FacilityID       uuid.UUID          `json:"facility_id"`
+	PractitionerID   uuid.UUID          `json:"practitioner_id"`
+	StrNumber        string             `json:"str_number"`
+	StrValidUntil    pgtype.Date        `json:"str_valid_until"`
+	SipNumber        string             `json:"sip_number"`
+	SipValidUntil    pgtype.Date        `json:"sip_valid_until"`
+	RkkSpkDocID      uuid.NullUUID      `json:"rkk_spk_doc_id"`
+	RkkValidUntil    pgtype.Date        `json:"rkk_valid_until"`
+	GracePeriodUntil pgtype.Date        `json:"grace_period_until"`
+	GraceApprovedBy  uuid.NullUUID      `json:"grace_approved_by"`
+	IsRadiatorPpr    bool               `json:"is_radiator_ppr"`
+	IsActive         bool               `json:"is_active"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
 type InteropOutboxOutboxEvent struct {
