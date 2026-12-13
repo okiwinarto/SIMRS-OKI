@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,7 +15,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/iam"
 	"github.com/rsd-sidawangi/simrs-core/internal/modules/mod_stub_dormant"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/config"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/flags"
@@ -46,9 +49,15 @@ func run(getenv func(string) string, logger *slog.Logger) error {
 		addr = ":8080"
 	}
 
-	router, err := buildRouter(simrsEnv, getenv, logger)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	router, cleanup, err := buildRouterWithContext(ctx, simrsEnv, getenv, logger)
 	if err != nil {
 		return err
+	}
+	if cleanup != nil {
+		defer cleanup()
 	}
 
 	srv := &http.Server{
@@ -59,9 +68,6 @@ func run(getenv func(string) string, logger *slog.Logger) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	serveErrCh := make(chan error, 1)
 	go func() {
@@ -106,10 +112,45 @@ func CollectExternalURLsFromEnv(getenv func(string) string) []string {
 }
 
 func buildRouter(simrsEnv string, getenv func(string) string, logger *slog.Logger) (chi.Router, error) {
+	r, cleanup, err := buildRouterWithContext(context.Background(), simrsEnv, getenv, logger)
+	if cleanup != nil {
+		cleanup()
+	}
+	return r, err
+}
+
+func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(string) string, logger *slog.Logger) (chi.Router, func(), error) {
+	normalizedEnv := strings.ToLower(strings.TrimSpace(simrsEnv))
+	iamEnabled := strings.EqualFold(strings.TrimSpace(getenv("IAM_ENABLED")), "true")
+	pgDSN := strings.TrimSpace(getenv("PG_DSN"))
+	issuer := strings.TrimSpace(getenv("KEYCLOAK_ISSUER_URL"))
+
+	if normalizedEnv == "staging" || normalizedEnv == "production" {
+		if !iamEnabled {
+			return nil, nil, errors.New("fail-closed: IAM_ENABLED wajib bernilai true pada lingkungan staging/production")
+		}
+		if pgDSN == "" {
+			return nil, nil, errors.New("fail-closed: PG_DSN wajib dikonfigurasi pada lingkungan staging/production")
+		}
+		if issuer == "" {
+			return nil, nil, errors.New("fail-closed: KEYCLOAK_ISSUER_URL wajib dikonfigurasi pada lingkungan staging/production")
+		}
+	}
+
 	r := chi.NewRouter()
 	idempStore := httpplatform.NewInMemoryIdempotencyStore()
-	r.Use(httpplatform.PatientContextGuard())
-	r.Use(httpplatform.IdempotencyMiddleware(idempStore))
+	if !iamEnabled {
+		// Unauthenticated development-only mode keeps PatientContextGuard on root router.
+		r.Use(httpplatform.PatientContextGuard())
+	}
+
+	var pool *pgxpool.Pool
+	var cleanupFn func()
+	abortCleanup := func() {
+		if cleanupFn != nil {
+			cleanupFn()
+		}
+	}
 
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -118,7 +159,24 @@ func buildRouter(simrsEnv string, getenv func(string) string, logger *slog.Logge
 		})
 	})
 
-	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+	r.Get("/readyz", func(w http.ResponseWriter, req *http.Request) {
+		if pool != nil {
+			pingCtx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+			defer cancel()
+			if err := pool.Ping(pingCtx); err != nil {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+					"status": "not_ready",
+					"env":    simrsEnv,
+				})
+				return
+			}
+		} else if normalizedEnv == "staging" || normalizedEnv == "production" || iamEnabled {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"status": "not_ready",
+				"env":    simrsEnv,
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status": "ready",
 			"env":    simrsEnv,
@@ -138,18 +196,76 @@ func buildRouter(simrsEnv string, getenv func(string) string, logger *slog.Logge
 		}
 	}
 
+	if pgDSN != "" {
+		p, pErr := pgxpool.New(ctx, pgDSN)
+		if pErr != nil {
+			return nil, nil, pErr
+		}
+		pool = p
+		cleanupFn = pool.Close
+	}
+
+	if iamEnabled {
+		audience := strings.TrimSpace(getenv("KEYCLOAK_CLIENT_ID"))
+		if audience == "" {
+			audience = "simrs-core-api"
+		}
+		jwksURL := strings.TrimSpace(getenv("OIDC_JWKS_URL"))
+		if jwksURL == "" && issuer != "" {
+			jwksURL = strings.TrimRight(issuer, "/") + "/protocol/openid-connect/certs"
+		}
+		provider, err := iam.NewJWKSKeyProvider(jwksURL, normalizedEnv == "production")
+		if err != nil {
+			abortCleanup()
+			return nil, nil, err
+		}
+		verifier, vErr := iam.NewOIDCVerifier(issuer, audience, provider)
+		if vErr != nil {
+			abortCleanup()
+			return nil, nil, vErr
+		}
+
+		var pdp iam.PolicyEvaluator = iam.NewLocalPolicyEngine()
+		if cerbosURL := strings.TrimSpace(getenv("CERBOS_HTTP_URL")); cerbosURL != "" {
+			cerbosClient, cErr := iam.NewCerbosHTTPClient(cerbosURL)
+			if cErr != nil {
+				abortCleanup()
+				return nil, nil, cErr
+			}
+			pdp = cerbosClient
+		}
+
+		violLogger := iam.NewPGViolationLogger(pool)
+		credGate := iam.NewCredentialGate(iam.NewPGCredentialStore(pool), violLogger)
+		btgSvc := iam.NewBTGService(pool, pdp, violLogger)
+
+		iam.MountRoutes(r, iam.RouterConfig{
+			Verifier:         verifier,
+			PDP:              pdp,
+			CredGate:         credGate,
+			BTG:              btgSvc,
+			AccessMetadata:   iam.NewPGPatientAccessMetadataStore(pool),
+			CoSignVerifier:   iam.NewPGCoSignVerificationStore(pool),
+			ViolationLogger:  violLogger,
+			IdempotencyStore: idempStore,
+		})
+	}
+
 	extRegistry := registry.NewRegistry(eval, registry.DenyAllCapabilities{})
 	for _, stub := range []registry.ModulePlugin{
 		mod_stub_dormant.NewRadiotherapyStubPlugin(),
 		mod_stub_dormant.NewMCUStubPlugin(),
 	} {
 		if err := extRegistry.Register(stub); err != nil {
-			return nil, err
+			if cleanupFn != nil {
+				cleanupFn()
+			}
+			return nil, nil, err
 		}
 	}
 	extRegistry.MountRoutes(r)
 
-	return r, nil
+	return r, cleanupFn, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
@@ -195,9 +311,25 @@ func (h *scrubbingHandler) WithGroup(name string) slog.Handler {
 }
 
 func scrubAttr(a slog.Attr) slog.Attr {
-	if a.Value.Kind() == slog.KindString {
+	a.Value = a.Value.Resolve()
+	switch a.Value.Kind() {
+	case slog.KindString:
 		s := strings.NewReplacer("\r", "", "\n", "").Replace(a.Value.String())
 		return slog.String(a.Key, httpplatform.ScrubPII(s))
+	case slog.KindGroup:
+		group := a.Value.Group()
+		cleaned := make([]slog.Attr, len(group))
+		for i, child := range group {
+			cleaned[i] = scrubAttr(child)
+		}
+		return slog.Attr{Key: a.Key, Value: slog.GroupValue(cleaned...)}
+	case slog.KindAny:
+		if a.Value.Any() == nil {
+			return a
+		}
+		s := strings.NewReplacer("\r", "", "\n", "").Replace(fmt.Sprint(a.Value.Any()))
+		return slog.String(a.Key, httpplatform.ScrubPII(s))
+	default:
+		return a
 	}
-	return a
 }

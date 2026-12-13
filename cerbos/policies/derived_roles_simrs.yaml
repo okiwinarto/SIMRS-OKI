@@ -1,0 +1,27 @@
+apiVersion: api.cerbos.dev/v1
+derivedRoles:
+  name: simrs_derived_roles
+  definitions:
+    - name: care_team_member
+      parentRoles: ["DPJP", "PERAWAT", "APOTEKER", "ANALIS_LAB", "RADIOGRAFER", "PPDS_RESIDEN"]
+      condition:
+        match:
+          all:
+            of:
+              - expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+              - expr: request.resource.attr.unit_id in request.principal.attr.unit_ids || size(request.resource.attr.care_team_unit_ids.filter(u, u in request.principal.attr.unit_ids)) > 0
+
+    - name: active_btg_holder
+      parentRoles: ["DPJP", "PERAWAT", "APOTEKER", "PPDS_RESIDEN"]
+      condition:
+        match:
+          all:
+            of:
+              - expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+              - expr: request.resource.attr.has_active_btg == true
+
+    - name: claim_evidence_reader
+      parentRoles: ["READ_ONLY_CLAIM_EVIDENCE"]
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id

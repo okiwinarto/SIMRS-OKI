@@ -15,10 +15,28 @@ import (
 
 const (
 	// HeaderIdempotencyKey carries the client-generated UUIDv7 idempotency token.
-	HeaderIdempotencyKey = "Idempotency-Key"
-	maxIdempotentBodyLen = 10 << 20 // 10 MiB
-	storeOpTimeout       = 2 * time.Second
+	HeaderIdempotencyKey   = "Idempotency-Key"
+	maxIdempotentBodyLen   = 10 << 20 // 10 MiB
+	storeOpTimeout         = 2 * time.Second
+	maxIdempotencyEntries  = 10000
+	defaultIdempotencyTTL  = 24 * time.Hour
 )
+
+type actorIDCtxKey struct{}
+
+// ContextWithActorID attaches the authenticated actor identifier to scope idempotency keys.
+func ContextWithActorID(ctx context.Context, actorID string) context.Context {
+	return context.WithValue(ctx, actorIDCtxKey{}, strings.TrimSpace(actorID))
+}
+
+// ActorIDFromContext retrieves the authenticated actor identifier for idempotency scoping.
+func ActorIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(actorIDCtxKey{}).(string)
+	return strings.TrimSpace(v)
+}
 
 var (
 	// ErrIdempotencyInFlight signals another request with the same key is still executing.
@@ -45,6 +63,7 @@ type IdempotencyStore interface {
 type idempotencyEntry struct {
 	inFlight    bool
 	payloadHash string
+	createdAt   time.Time
 	response    *StoredResponse
 }
 
@@ -63,7 +82,7 @@ func NewInMemoryIdempotencyStore() *InMemoryIdempotencyStore {
 func (s *InMemoryIdempotencyStore) SeedInFlightForTest(scopedKey string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.entries[scopedKey] = &idempotencyEntry{inFlight: true}
+	s.entries[scopedKey] = &idempotencyEntry{inFlight: true, createdAt: time.Now().UTC()}
 	return nil
 }
 
@@ -72,20 +91,50 @@ func (s *InMemoryIdempotencyStore) AcquireOrLookup(_ context.Context, key, paylo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	now := time.Now().UTC()
 	existing, ok := s.entries[key]
 	if ok {
 		if existing.inFlight {
 			return nil, ErrIdempotencyInFlight
 		}
-		if existing.payloadHash != payloadHash {
-			return nil, ErrIdempotencyHashMismatch
+		if !existing.createdAt.IsZero() && now.Sub(existing.createdAt) > defaultIdempotencyTTL {
+			delete(s.entries, key)
+		} else {
+			if existing.payloadHash != payloadHash {
+				return nil, ErrIdempotencyHashMismatch
+			}
+			return existing.response, nil
 		}
-		return existing.response, nil
+	}
+
+	if len(s.entries) >= maxIdempotencyEntries {
+		for k, v := range s.entries {
+			if !v.inFlight && !v.createdAt.IsZero() && now.Sub(v.createdAt) > defaultIdempotencyTTL {
+				delete(s.entries, k)
+			}
+		}
+		if len(s.entries) >= maxIdempotencyEntries {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, v := range s.entries {
+				if v.inFlight {
+					continue
+				}
+				if oldestKey == "" || v.createdAt.Before(oldestTime) {
+					oldestKey = k
+					oldestTime = v.createdAt
+				}
+			}
+			if oldestKey != "" {
+				delete(s.entries, oldestKey)
+			}
+		}
 	}
 
 	s.entries[key] = &idempotencyEntry{
 		inFlight:    true,
 		payloadHash: payloadHash,
+		createdAt:   now,
 	}
 	return nil, nil
 }
@@ -100,6 +149,7 @@ func (s *InMemoryIdempotencyStore) Complete(_ context.Context, key, payloadHash 
 	s.entries[key] = &idempotencyEntry{
 		inFlight:    false,
 		payloadHash: payloadHash,
+		createdAt:   time.Now().UTC(),
 		response: &StoredResponse{
 			PayloadHash: payloadHash,
 			StatusCode:  statusCode,
@@ -118,17 +168,21 @@ func (s *InMemoryIdempotencyStore) Release(_ context.Context, key string) error 
 	return nil
 }
 
-// BuildScopedIdempotencyKey namespaces client idempotency keys by facility, method, and URL path.
+// BuildScopedIdempotencyKey namespaces client idempotency keys by facility, actor, method, and URL path.
 func BuildScopedIdempotencyKey(r *http.Request, rawKey string) string {
 	facility := strings.TrimSpace(r.Header.Get("X-Facility-Id"))
 	if facility == "" {
 		facility = "_unscoped"
 	}
+	actor := ActorIDFromContext(r.Context())
+	if actor == "" {
+		actor = "_anon"
+	}
 	path := ""
 	if r.URL != nil {
 		path = r.URL.Path
 	}
-	return facility + "|" + r.Method + "|" + path + "|" + rawKey
+	return facility + "|" + actor + "|" + r.Method + "|" + path + "|" + rawKey
 }
 
 // IdempotencyMiddleware enforces SHA-256 request parity across Idempotency-Key retries.
@@ -205,7 +259,9 @@ func IdempotencyMiddleware(store IdempotencyStore) func(http.Handler) http.Handl
 
 			storeCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), storeOpTimeout)
 			defer cancel()
-			if rec.status >= http.StatusInternalServerError {
+			if rec.status >= http.StatusInternalServerError ||
+				rec.status == http.StatusUnauthorized ||
+				rec.status == http.StatusForbidden {
 				_ = store.Release(storeCtx, scopedKey)
 			} else {
 				_ = store.Complete(storeCtx, scopedKey, payloadHash, rec.status, rec.header.Get("Content-Type"), rec.buf.Bytes())

@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/google/uuid"
@@ -65,4 +68,114 @@ func TestCollectExternalURLsUsesCanonicalEnvExampleKeys(t *testing.T) {
 	urls := CollectExternalURLsFromEnv(func(k string) string { return fakeEnv[k] })
 	require.Len(t, urls, 2)
 	require.Error(t, config.ValidateEnvironmentSafety("staging", urls))
+}
+
+func TestBuildRouterMountsIAMRoutesWhenEnabled(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{
+		"IAM_ENABLED":         "true",
+		"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
+		"OIDC_JWKS_URL":       "http://127.0.0.1:8080/realms/rsd-sidawangi/protocol/openid-connect/certs",
+	}
+	router, err := buildRouter("development", func(k string) string { return env[k] }, newScrubbedLogger(io.Discard))
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/iam/me", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+
+	// Without PG_DSN, IAM-enabled /readyz must fail closed with 503
+	reqReady := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	recReady := httptest.NewRecorder()
+	router.ServeHTTP(recReady, reqReady)
+	require.Equal(t, http.StatusServiceUnavailable, recReady.Code)
+}
+
+func TestStagingAndProductionFailClosedStartupGuards(t *testing.T) {
+	t.Parallel()
+
+	for _, envName := range []string{"staging", "production"} {
+		t.Run(envName+" requires IAM_ENABLED", func(t *testing.T) {
+			env := map[string]string{
+				"PG_DSN":              "postgres://simrs_app@127.0.0.1:5432/simrs_dev?sslmode=disable",
+				"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
+			}
+			_, err := buildRouter(envName, func(k string) string { return env[k] }, newScrubbedLogger(io.Discard))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "IAM_ENABLED")
+		})
+
+		t.Run(envName+" requires PG_DSN", func(t *testing.T) {
+			env := map[string]string{
+				"IAM_ENABLED":         "true",
+				"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
+			}
+			_, err := buildRouter(envName, func(k string) string { return env[k] }, newScrubbedLogger(io.Discard))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "PG_DSN")
+		})
+
+		t.Run(envName+" requires KEYCLOAK_ISSUER_URL", func(t *testing.T) {
+			env := map[string]string{
+				"IAM_ENABLED": "true",
+				"PG_DSN":      "postgres://simrs_app@127.0.0.1:5432/simrs_dev?sslmode=disable",
+			}
+			_, err := buildRouter(envName, func(k string) string { return env[k] }, newScrubbedLogger(io.Discard))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "KEYCLOAK_ISSUER_URL")
+		})
+	}
+}
+
+func TestReadyzProbesDatabaseReachabilityAndLoggerScrubsNestedAttrs(t *testing.T) {
+	t.Parallel()
+
+	// Unreachable PG -> /readyz fails closed with 503
+	badEnv := map[string]string{
+		"IAM_ENABLED":         "true",
+		"PG_DSN":              "postgres://simrs_app@127.0.0.1:1/simrs_dev?sslmode=disable&connect_timeout=1",
+		"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
+		"OIDC_JWKS_URL":       "https://iam.internal.local/realms/rsd-sidawangi/protocol/openid-connect/certs",
+	}
+	badRouter, cleanupBad, err := buildRouterWithContext(context.Background(), "production", func(k string) string { return badEnv[k] }, newScrubbedLogger(io.Discard))
+	require.NoError(t, err)
+	defer cleanupBad()
+
+	reqBad := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	recBad := httptest.NewRecorder()
+	badRouter.ServeHTTP(recBad, reqBad)
+	require.Equal(t, http.StatusServiceUnavailable, recBad.Code)
+
+	// Nested slog group + Any attr must be PII-scrubbed
+	var logBuf bytes.Buffer
+	logger := newScrubbedLogger(&logBuf)
+	logger.Info("uji log aman",
+		slog.Group("payload",
+			slog.String("nik", "3209123456789012"),
+			slog.Any("token", map[string]string{"auth": "Bearer secret-jwt-token"}),
+		),
+	)
+	logged := logBuf.String()
+	require.NotContains(t, logged, "3209123456789012")
+	require.NotContains(t, logged, "secret-jwt-token")
+
+	// Live PG if SIMRS_TEST_PG_APP_DSN is configured -> /readyz returns 200
+	if liveDSN := os.Getenv("SIMRS_TEST_PG_APP_DSN"); liveDSN != "" {
+		liveEnv := map[string]string{
+			"IAM_ENABLED":         "true",
+			"PG_DSN":              liveDSN,
+			"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
+			"OIDC_JWKS_URL":       "https://iam.internal.local/realms/rsd-sidawangi/protocol/openid-connect/certs",
+		}
+		liveRouter, cleanupLive, lErr := buildRouterWithContext(context.Background(), "staging", func(k string) string { return liveEnv[k] }, newScrubbedLogger(io.Discard))
+		require.NoError(t, lErr)
+		defer cleanupLive()
+
+		reqOK := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+		recOK := httptest.NewRecorder()
+		liveRouter.ServeHTTP(recOK, reqOK)
+		require.Equal(t, http.StatusOK, recOK.Code)
+	}
 }

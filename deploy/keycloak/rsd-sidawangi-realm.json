@@ -1,0 +1,174 @@
+{
+  "realm": "rsd-sidawangi",
+  "displayName": "SIMRS UOBK RSD Sidawangi Provinsi Jawa Barat",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "verifyEmail": true,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxFailureWaitSeconds": 900,
+  "waitIncrementSeconds": 60,
+  "quickLoginCheckMilliSeconds": 1000,
+  "minimumQuickLoginWaitSeconds": 60,
+  "maxDeltaTimeSeconds": 43200,
+  "failureFactor": 5,
+  "ssoSessionIdleTimeout": 180,
+  "ssoSessionMaxLifespan": 28800,
+  "accessTokenLifespan": 300,
+  "accessTokenLifespanForImplicitFlow": 300,
+  "offlineSessionIdleTimeout": 0,
+  "defaultSignatureAlgorithm": "RS256",
+  "webAuthnPolicyRpEntityName": "SIMRS UOBK RSD Sidawangi",
+  "webAuthnPolicySignatureAlgorithms": ["ES256", "RS256"],
+  "webAuthnPolicyRpId": "iam.internal.local",
+  "webAuthnPolicyAttestationConveyancePreference": "direct",
+  "webAuthnPolicyAuthenticatorAttachment": "cross-platform",
+  "webAuthnPolicyRequireResidentKey": "Preferred",
+  "webAuthnPolicyUserVerificationRequirement": "required",
+  "webAuthnPolicyPasswordlessRpEntityName": "SIMRS UOBK RSD Sidawangi Tap-and-Go",
+  "webAuthnPolicyPasswordlessSignatureAlgorithms": ["ES256", "RS256"],
+  "webAuthnPolicyPasswordlessRequireResidentKey": "Yes",
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+  "acrLoaMap": {
+    "urn:simrs:acr:fido2-stepup": 2
+  },
+  "roles": {
+    "realm": [
+      { "name": "DPJP", "description": "Dokter Penanggung Jawab Pelayanan" },
+      { "name": "PERAWAT", "description": "Perawat / Bidan Klinis" },
+      { "name": "APOTEKER", "description": "Apoteker Penanggung Jawab & Klinis" },
+      { "name": "ANALIS_LAB", "description": "Analis Laboratorium / LIS" },
+      { "name": "RADIOGRAFER", "description": "Radiografer / PPR Berizin BALIS" },
+      { "name": "READ_ONLY_CLAIM_EVIDENCE", "description": "Koder Casemix / Verifikator / TKMKB / Auditor SPI (Red Line #15)" },
+      { "name": "BENDAHARA_BLUD", "description": "Bendahara & Akuntansi BLUD" },
+      { "name": "DPO_PPDP", "description": "Pejabat Pelindung Data Pribadi (Audit BTG < 24 jam)" },
+      { "name": "PPDS_RESIDEN", "description": "Peserta Didik Klinis (Wajib Co-Sign DPJP, Red Line #14)" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "simrs-desk",
+      "name": "RME Klinis Web SPA (React 19.3)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "https://rme.internal.local/*"
+      },
+      "redirectUris": [
+        "https://rme.internal.local/*"
+      ],
+      "webOrigins": [
+        "https://rme.internal.local"
+      ],
+      "protocolMappers": [
+        {
+          "name": "simrs-core-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "simrs-core-api",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "auth_time",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usersessionmodel-note-mapper",
+          "config": {
+            "user.session.note": "AUTH_TIME",
+            "claim.name": "auth_time",
+            "jsonType.label": "long",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "amr",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "amr",
+            "claim.name": "amr",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "facility_ids",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "facility_ids",
+            "claim.name": "facility_ids",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "unit_ids",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "unit_ids",
+            "claim.name": "unit_ids",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "practitioner_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "practitioner_id",
+            "claim.name": "practitioner_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "ds4p_clearances",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "ds4p_clearances",
+            "claim.name": "ds4p_clearances",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "simrs-core-api",
+      "name": "SIMRS Core Resource Server (Go 1.27.5)",
+      "enabled": true,
+      "bearerOnly": false,
+      "publicClient": false,
+      "secret": "${KEYCLOAK_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "serviceAccountsEnabled": true,
+      "directAccessGrantsEnabled": false
+    }
+  ]
+}

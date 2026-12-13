@@ -133,6 +133,39 @@ func TestIdempotencyMiddlewareConflictAndHashMismatch(t *testing.T) {
 	recRetry := httptest.NewRecorder()
 	r.ServeHTTP(recRetry, reqRetry)
 	require.Equal(t, http.StatusCreated, recRetry.Code)
+
+	// 7) Actor isolation: same facility & key for different actor executes handler independently
+	reqActorA := httptest.NewRequest(http.MethodPost, "/api/v1/billing/payments", bytes.NewBufferString(`{"amount":50}`)).WithContext(httpplatform.ContextWithActorID(context.Background(), "actor-1"))
+	reqActorA.Header.Set("X-Facility-Id", "fac-d")
+	reqActorA.Header.Set("Idempotency-Key", "key-shared")
+	recActorA := httptest.NewRecorder()
+	r.ServeHTTP(recActorA, reqActorA)
+	require.Equal(t, http.StatusCreated, recActorA.Code)
+
+	reqActorB := httptest.NewRequest(http.MethodPost, "/api/v1/billing/payments", bytes.NewBufferString(`{"amount":50}`)).WithContext(httpplatform.ContextWithActorID(context.Background(), "actor-2"))
+	reqActorB.Header.Set("X-Facility-Id", "fac-d")
+	reqActorB.Header.Set("Idempotency-Key", "key-shared")
+	recActorB := httptest.NewRecorder()
+	r.ServeHTTP(recActorB, reqActorB)
+	require.Equal(t, http.StatusCreated, recActorB.Code)
+	require.Equal(t, 5, callCount)
+
+	// 8) Auth rejections (401/403) are never cached/replayed
+	authRejects := 0
+	rAuth := chi.NewRouter()
+	rAuth.With(httpplatform.IdempotencyMiddleware(store)).Post("/api/v1/protected", func(w http.ResponseWriter, r *http.Request) {
+		authRejects++
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+	for i := 0; i < 2; i++ {
+		req401 := httptest.NewRequest(http.MethodPost, "/api/v1/protected", bytes.NewBufferString(`{}`))
+		req401.Header.Set("X-Facility-Id", "fac-a")
+		req401.Header.Set("Idempotency-Key", "key-401")
+		rec401 := httptest.NewRecorder()
+		rAuth.ServeHTTP(rec401, req401)
+		require.Equal(t, http.StatusUnauthorized, rec401.Code)
+	}
+	require.Equal(t, 2, authRejects)
 }
 
 func TestScrubPIIRemovesNIKAndSecrets(t *testing.T) {
