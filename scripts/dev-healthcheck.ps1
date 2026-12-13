@@ -54,7 +54,8 @@ function Test-TcpPort {
 }
 
 Test-TcpPort -Name 'PostgreSQL 18' -HostName '127.0.0.1' -Port 5432
-Test-TcpPort -Name 'Valkey' -HostName '127.0.0.1' -Port 6379
+$valkeyPort = if ($env:DEV_VALKEY_PORT) { [int]$env:DEV_VALKEY_PORT } else { 16379 }
+Test-TcpPort -Name 'Valkey' -HostName '127.0.0.1' -Port $valkeyPort
 
 $natsVarz = Test-HttpEndpoint -Name 'NATS JetStream' -Url 'http://127.0.0.1:8222/varz'
 if ($natsVarz) {

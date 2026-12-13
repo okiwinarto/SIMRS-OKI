@@ -59,17 +59,20 @@ func TestRLSFacilityIsolation(t *testing.T) {
 
 	q := sqlcgen.New(pool)
 
+	suffix1 := uuid.Must(uuid.NewV7()).String()[28:36]
+	suffix2 := uuid.Must(uuid.NewV7()).String()[28:36]
+
 	f1, err := q.CreateFacility(ctx, sqlcgen.CreateFacilityParams{
-		CodeKemenkes: "3209011",
-		CodeBpjsPpk:  "0101R001",
+		CodeKemenkes: "3209" + suffix1,
+		CodeBpjsPpk:  "0101" + suffix1,
 		Name:         "UOBK RSD Sidawangi",
 		ConfigJsonb:  []byte(`{}`),
 	})
 	require.NoError(t, err)
 
 	f2, err := q.CreateFacility(ctx, sqlcgen.CreateFacilityParams{
-		CodeKemenkes: "3209999",
-		CodeBpjsPpk:  "0101R999",
+		CodeKemenkes: "3208" + suffix2,
+		CodeBpjsPpk:  "0102" + suffix2,
 		Name:         "RSUD Uji Pembanding",
 		ConfigJsonb:  []byte(`{}`),
 	})
@@ -165,9 +168,10 @@ func TestImmutableFinalRMETrigger42501(t *testing.T) {
 	defer pool.Close()
 
 	q := sqlcgen.New(pool)
+	suffix := uuid.Must(uuid.NewV7()).String()[28:36]
 	fac, err := q.CreateFacility(ctx, sqlcgen.CreateFacilityParams{
-		CodeKemenkes: "3209012",
-		CodeBpjsPpk:  "0101R002",
+		CodeKemenkes: "3207" + suffix,
+		CodeBpjsPpk:  "0103" + suffix,
 		Name:         "Sidawangi Trigger Uji",
 		ConfigJsonb:  []byte(`{}`),
 	})
@@ -189,7 +193,7 @@ func TestImmutableFinalRMETrigger42501(t *testing.T) {
 		FacilityID: fac.FacilityID,
 		NoRm:       "99000011",
 		FullName:   "Pasien Uji Imutabilitas",
-		BirthDate:  pgtype.Date{Valid: true},
+		BirthDate:  pgtype.Date{Time: time.Date(1992, 3, 10, 0, 0, 0, 0, time.UTC), Valid: true},
 		Sex:        "P",
 	})
 	require.NoError(t, err)
@@ -210,8 +214,15 @@ func TestImmutableFinalRMETrigger42501(t *testing.T) {
 		ContentSha256:   sum[:],
 	})
 	require.NoError(t, err)
+	require.NoError(t, tx.Commit(ctx))
 
-	_, updErr := qt.UpdateDraftClinicalDocumentContent(ctx, sqlcgen.UpdateDraftClinicalDocumentContentParams{
+	// Isolasikan UPDATE terlarang dalam transaksi terpisah agar 42501 tidak memicu 25P02 pada uji berikutnya.
+	txUpd, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	_, err = txUpd.Exec(ctx, `SELECT set_config('app.facility_id', $1, true), set_config('app.unit_ids', $2, true)`,
+		fac.FacilityID.String(), unitID.String())
+	require.NoError(t, err)
+	_, updErr := q.WithTx(txUpd).UpdateDraftClinicalDocumentContent(ctx, sqlcgen.UpdateDraftClinicalDocumentContentParams{
 		VersionID:     finalDoc.VersionID,
 		Version:       finalDoc.Version,
 		ContentJsonb:  []byte(`{"soap":"tampered"}`),
@@ -220,11 +231,18 @@ func TestImmutableFinalRMETrigger42501(t *testing.T) {
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, updErr, &pgErr)
 	require.Equal(t, "42501", pgErr.Code)
+	_ = txUpd.Rollback(ctx)
 
-	// Runtime role simrs_app lacks DELETE privilege (42501 insufficient_privilege), and even owner trigger enforces 42501 on SIGNED_FINAL.
-	_, execDelErr := tx.Exec(ctx, `DELETE FROM clinical.clinical_document_versions WHERE version_id = $1`, finalDoc.VersionID)
+	// Runtime role simrs_app tidak memiliki hak DELETE (42501 insufficient_privilege), dan trigger owner juga menolak 42501.
+	txDel, err := pool.Begin(ctx)
+	require.NoError(t, err)
+	_, err = txDel.Exec(ctx, `SELECT set_config('app.facility_id', $1, true), set_config('app.unit_ids', $2, true)`,
+		fac.FacilityID.String(), unitID.String())
+	require.NoError(t, err)
+	_, execDelErr := txDel.Exec(ctx, `DELETE FROM clinical.clinical_document_versions WHERE version_id = $1`, finalDoc.VersionID)
 	require.ErrorAs(t, execDelErr, &pgErr)
 	require.Equal(t, "42501", pgErr.Code)
+	_ = txDel.Rollback(ctx)
 
 	if adminDSN := os.Getenv("SIMRS_TEST_PG_ADMIN_DSN"); adminDSN != "" {
 		adminPool, admErr := pgxpool.New(ctx, adminDSN)

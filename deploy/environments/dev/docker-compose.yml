@@ -25,7 +25,7 @@ services:
     image: valkey/valkey:9-alpine
     container_name: simrs-dev-valkey
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:${DEV_VALKEY_PORT:-16379}:6379"
     command: ["valkey-server", "--save", "", "--appendonly", "no"]
 
   nats:
