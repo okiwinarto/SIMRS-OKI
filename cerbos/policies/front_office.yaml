@@ -1,0 +1,46 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "front_office"
+  importDerivedRoles:
+    - simrs_derived_roles
+  rules:
+    - actions: ["register", "quick_mrx", "merge", "unmerge", "checkin", "antrol_task", "bed_allocate", "bed_transfer", "discharge_lounge", "bed_ready", "consent_record", "bed_manage", "hvac_telemetry"]
+      effect: EFFECT_DENY
+      roles:
+        - READ_ONLY_CLAIM_EVIDENCE
+
+    - actions: ["merge", "unmerge"]
+      effect: EFFECT_ALLOW
+      roles:
+        - EMPI_STEWARD
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["search", "read_kris", "wristband_zpl"]
+      effect: EFFECT_ALLOW
+      roles:
+        - FRONT_OFFICE
+        - EMPI_STEWARD
+        - DPJP
+        - PERAWAT
+        - KOMITE_PPI
+        - KABID_YANMED
+        - READ_ONLY_CLAIM_EVIDENCE
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["register", "quick_mrx", "checkin", "antrol_task", "bed_allocate", "bed_transfer", "discharge_lounge", "bed_ready", "consent_record", "bed_manage", "hvac_telemetry"]
+      effect: EFFECT_ALLOW
+      roles:
+        - FRONT_OFFICE
+        - EMPI_STEWARD
+        - DPJP
+        - PERAWAT
+        - KOMITE_PPI
+        - KABID_YANMED
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id

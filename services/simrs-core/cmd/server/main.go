@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,10 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/antrol"
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/beds"
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/empi"
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/frontoffice"
 	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/iam"
 	"github.com/rsd-sidawangi/simrs-core/internal/modules/mod_stub_dormant"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/config"
@@ -124,6 +129,8 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 	iamEnabled := strings.EqualFold(strings.TrimSpace(getenv("IAM_ENABLED")), "true")
 	pgDSN := strings.TrimSpace(getenv("PG_DSN"))
 	issuer := strings.TrimSpace(getenv("KEYCLOAK_ISSUER_URL"))
+	empiAESHex := strings.TrimSpace(getenv("EMPI_ENCRYPTION_KEY_HEX"))
+	empiPepperHex := strings.TrimSpace(getenv("EMPI_BLIND_INDEX_PEPPER_HEX"))
 
 	if normalizedEnv == "staging" || normalizedEnv == "production" {
 		if !iamEnabled {
@@ -135,6 +142,9 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		if issuer == "" {
 			return nil, nil, errors.New("fail-closed: KEYCLOAK_ISSUER_URL wajib dikonfigurasi pada lingkungan staging/production")
 		}
+		if empiAESHex == "" || empiPepperHex == "" {
+			return nil, nil, errors.New("fail-closed: EMPI_ENCRYPTION_KEY_HEX dan EMPI_BLIND_INDEX_PEPPER_HEX wajib dikonfigurasi pada lingkungan staging/production")
+		}
 	}
 
 	r := chi.NewRouter()
@@ -145,10 +155,10 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 	}
 
 	var pool *pgxpool.Pool
-	var cleanupFn func()
-	abortCleanup := func() {
-		if cleanupFn != nil {
-			cleanupFn()
+	var cleanups []func()
+	cleanupFn := func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
 		}
 	}
 
@@ -202,7 +212,7 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 			return nil, nil, pErr
 		}
 		pool = p
-		cleanupFn = pool.Close
+		cleanups = append(cleanups, pool.Close)
 	}
 
 	if iamEnabled {
@@ -216,12 +226,12 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		}
 		provider, err := iam.NewJWKSKeyProvider(jwksURL, normalizedEnv == "production")
 		if err != nil {
-			abortCleanup()
+			cleanupFn()
 			return nil, nil, err
 		}
 		verifier, vErr := iam.NewOIDCVerifier(issuer, audience, provider)
 		if vErr != nil {
-			abortCleanup()
+			cleanupFn()
 			return nil, nil, vErr
 		}
 
@@ -229,10 +239,37 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		if cerbosURL := strings.TrimSpace(getenv("CERBOS_HTTP_URL")); cerbosURL != "" {
 			cerbosClient, cErr := iam.NewCerbosHTTPClient(cerbosURL)
 			if cErr != nil {
-				abortCleanup()
+				cleanupFn()
 				return nil, nil, cErr
 			}
 			pdp = cerbosClient
+		}
+
+		nikCipher, cErr := initEMPICipher(normalizedEnv, empiAESHex, empiPepperHex)
+		if cErr != nil {
+			cleanupFn()
+			return nil, nil, cErr
+		}
+
+		var tsIndex empi.PatientSearchIndex
+		if tsHost := strings.TrimSpace(getenv("TYPESENSE_HOST")); tsHost != "" && strings.TrimSpace(getenv("TYPESENSE_API_KEY")) != "" {
+			tsCli, tsErr := empi.NewTypesenseClient(tsHost, getenv("TYPESENSE_API_KEY"))
+			if tsErr != nil {
+				cleanupFn()
+				return nil, nil, tsErr
+			}
+			tsIndex = tsCli
+		}
+
+		var locker antrol.SlotQuotaLocker = antrol.NewInMemorySlotLocker()
+		if vkAddr := strings.TrimSpace(getenv("VALKEY_ADDR")); vkAddr != "" {
+			vkLocker, vkErr := antrol.NewValkeySlotLocker(vkAddr, getenv("VALKEY_PASSWORD"))
+			if vkErr != nil {
+				cleanupFn()
+				return nil, nil, vkErr
+			}
+			locker = vkLocker
+			cleanups = append(cleanups, vkLocker.Close)
 		}
 
 		violLogger := iam.NewPGViolationLogger(pool)
@@ -249,6 +286,17 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 			ViolationLogger:  violLogger,
 			IdempotencyStore: idempStore,
 		})
+
+		frontoffice.MountRoutes(r, frontoffice.RouterConfig{
+			Verifier:         verifier,
+			PDP:              pdp,
+			ViolationLogger:  violLogger,
+			IdempotencyStore: idempStore,
+			EMPI:             empi.NewService(pool, nikCipher, tsIndex),
+			Antrol:           antrol.NewService(pool, locker),
+			Beds:             beds.NewBedService(pool),
+			Consents:         beds.NewConsentService(pool),
+		})
 	}
 
 	extRegistry := registry.NewRegistry(eval, registry.DenyAllCapabilities{})
@@ -257,15 +305,32 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		mod_stub_dormant.NewMCUStubPlugin(),
 	} {
 		if err := extRegistry.Register(stub); err != nil {
-			if cleanupFn != nil {
-				cleanupFn()
-			}
+			cleanupFn()
 			return nil, nil, err
 		}
 	}
 	extRegistry.MountRoutes(r)
 
 	return r, cleanupFn, nil
+}
+
+func initEMPICipher(normalizedEnv, aesHex, pepperHex string) (*empi.NIKCipher, error) {
+	if aesHex != "" && pepperHex != "" {
+		return empi.NewNIKCipherFromHex(aesHex, pepperHex)
+	}
+	if normalizedEnv == "staging" || normalizedEnv == "production" {
+		return nil, errors.New("fail-closed: kunci EMPI AES-256 dan HMAC pepper wajib tersedia")
+	}
+	// Development fallback generates fresh ephemeral 32-byte process keys (zero hardcoded secrets).
+	aesKey := make([]byte, 32)
+	pepper := make([]byte, 32)
+	if _, err := io.ReadFull(rand.Reader, aesKey); err != nil {
+		return nil, err
+	}
+	if _, err := io.ReadFull(rand.Reader, pepper); err != nil {
+		return nil, err
+	}
+	return empi.NewNIKCipher(aesKey, pepper)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

@@ -64,6 +64,8 @@ func (e *LocalPolicyEngine) Evaluate(_ context.Context, req AccessRequest) (Poli
 		return evaluateClaimWorkbench(req.Principal, action), nil
 	case "break_the_glass":
 		return evaluateBTGPolicy(req.Principal, action), nil
+	case "front_office":
+		return evaluateFrontOffice(req.Principal, action), nil
 	case "clinical_record", "clinical_order":
 		return evaluateClinicalAccess(req, kind, action, sensitivity), nil
 	default:
@@ -102,6 +104,32 @@ func evaluateBTGPolicy(p *Principal, action string) PolicyDecision {
 		return deny("ROLE_FORBIDDEN", "Hanya DPO/PPDP yang berwenang mereview atau mencabut BTG", true)
 	default:
 		return deny("ACTION_FORBIDDEN", "Aksi break_the_glass tidak dikenal", false)
+	}
+}
+
+func evaluateFrontOffice(p *Principal, action string) PolicyDecision {
+	isMutation := action != "search" && action != "read_kris" && action != "wristband_zpl"
+	if p.HasRole("READ_ONLY_CLAIM_EVIDENCE") && isMutation {
+		return deny("READ_ONLY_MUTATION_FORBIDDEN", "Pelanggaran Red Line #15: Token READ_ONLY_CLAIM_EVIDENCE dilarang memodifikasi data EMPI, Antrol, atau Bed KRIS.", true)
+	}
+	switch action {
+	case "merge", "unmerge":
+		if p.HasRole("EMPI_STEWARD") {
+			return allow("EMPI_STEWARD_ALLOW", "Aksi merge/unmerge EMPI diizinkan untuk EMPI_STEWARD")
+		}
+		return deny("EMPI_STEWARD_REQUIRED", "Hanya peran EMPI_STEWARD (Kepala RM) yang berwenang melakukan merge/unmerge EMPI", true)
+	case "search", "read_kris", "wristband_zpl":
+		if hasAnyRole(p, "FRONT_OFFICE", "EMPI_STEWARD", "DPJP", "PERAWAT", "KOMITE_PPI", "KABID_YANMED", "READ_ONLY_CLAIM_EVIDENCE") {
+			return allow("FRONT_OFFICE_READ_ALLOW", "Akses baca data Front-Office/KRIS diizinkan")
+		}
+		return deny("ROLE_FORBIDDEN", "Peran tidak memiliki hak baca layanan Front-Office/KRIS", true)
+	case "register", "quick_mrx", "checkin", "antrol_task", "bed_allocate", "bed_transfer", "discharge_lounge", "bed_ready", "consent_record", "bed_manage", "hvac_telemetry":
+		if hasAnyRole(p, "FRONT_OFFICE", "EMPI_STEWARD", "DPJP", "PERAWAT", "KOMITE_PPI", "KABID_YANMED") {
+			return allow("FRONT_OFFICE_WRITE_ALLOW", "Aksi operasional Front-Office/EMPI/KRIS diizinkan")
+		}
+		return deny("ROLE_FORBIDDEN", "Peran tidak memiliki otorisasi operasional Front-Office/KRIS", true)
+	default:
+		return deny("ACTION_FORBIDDEN", "Aksi front_office tidak dikenal (fail-closed)", false)
 	}
 }
 

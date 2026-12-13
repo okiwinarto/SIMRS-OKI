@@ -285,6 +285,7 @@ func TestCerbosYAMLPoliciesParseAndContainMandatoryRules(t *testing.T) {
 		"clinical_order.yaml",
 		"claim_workbench.yaml",
 		"break_the_glass.yaml",
+		"front_office.yaml",
 	}
 
 	var combinedText string

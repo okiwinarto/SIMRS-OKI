@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -126,18 +127,33 @@ func TestStagingAndProductionFailClosedStartupGuards(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), "KEYCLOAK_ISSUER_URL")
 		})
+		t.Run(envName+" requires EMPI_ENCRYPTION_KEY_HEX and EMPI_BLIND_INDEX_PEPPER_HEX", func(t *testing.T) {
+			env := map[string]string{
+				"IAM_ENABLED":         "true",
+				"PG_DSN":              "postgres://simrs_app@127.0.0.1:5432/simrs_dev?sslmode=disable",
+				"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
+			}
+			_, err := buildRouter(envName, func(k string) string { return env[k] }, newScrubbedLogger(io.Discard))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "EMPI_ENCRYPTION_KEY_HEX")
+		})
 	}
 }
 
 func TestReadyzProbesDatabaseReachabilityAndLoggerScrubsNestedAttrs(t *testing.T) {
 	t.Parallel()
 
+	testHexKey := strings.Repeat("a1", 32)
+	testHexPepper := strings.Repeat("b2", 32)
+
 	// Unreachable PG -> /readyz fails closed with 503
 	badEnv := map[string]string{
-		"IAM_ENABLED":         "true",
-		"PG_DSN":              "postgres://simrs_app@127.0.0.1:1/simrs_dev?sslmode=disable&connect_timeout=1",
-		"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
-		"OIDC_JWKS_URL":       "https://iam.internal.local/realms/rsd-sidawangi/protocol/openid-connect/certs",
+		"IAM_ENABLED":                "true",
+		"PG_DSN":                     "postgres://simrs_app@127.0.0.1:1/simrs_dev?sslmode=disable&connect_timeout=1",
+		"KEYCLOAK_ISSUER_URL":        "https://iam.internal.local/realms/rsd-sidawangi",
+		"OIDC_JWKS_URL":              "https://iam.internal.local/realms/rsd-sidawangi/protocol/openid-connect/certs",
+		"EMPI_ENCRYPTION_KEY_HEX":    testHexKey,
+		"EMPI_BLIND_INDEX_PEPPER_HEX": testHexPepper,
 	}
 	badRouter, cleanupBad, err := buildRouterWithContext(context.Background(), "production", func(k string) string { return badEnv[k] }, newScrubbedLogger(io.Discard))
 	require.NoError(t, err)
@@ -164,10 +180,12 @@ func TestReadyzProbesDatabaseReachabilityAndLoggerScrubsNestedAttrs(t *testing.T
 	// Live PG if SIMRS_TEST_PG_APP_DSN is configured -> /readyz returns 200
 	if liveDSN := os.Getenv("SIMRS_TEST_PG_APP_DSN"); liveDSN != "" {
 		liveEnv := map[string]string{
-			"IAM_ENABLED":         "true",
-			"PG_DSN":              liveDSN,
-			"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
-			"OIDC_JWKS_URL":       "https://iam.internal.local/realms/rsd-sidawangi/protocol/openid-connect/certs",
+			"IAM_ENABLED":                "true",
+			"PG_DSN":                     liveDSN,
+			"KEYCLOAK_ISSUER_URL":        "https://iam.internal.local/realms/rsd-sidawangi",
+			"OIDC_JWKS_URL":              "https://iam.internal.local/realms/rsd-sidawangi/protocol/openid-connect/certs",
+			"EMPI_ENCRYPTION_KEY_HEX":    testHexKey,
+			"EMPI_BLIND_INDEX_PEPPER_HEX": testHexPepper,
 		}
 		liveRouter, cleanupLive, lErr := buildRouterWithContext(context.Background(), "staging", func(k string) string { return liveEnv[k] }, newScrubbedLogger(io.Discard))
 		require.NoError(t, lErr)
