@@ -9,6 +9,20 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AuditBedSurgeOverride struct {
+	OverrideID            uuid.UUID          `json:"override_id"`
+	FacilityID            uuid.UUID          `json:"facility_id"`
+	RoomID                uuid.UUID          `json:"room_id"`
+	BedID                 uuid.UUID          `json:"bed_id"`
+	PatientID             uuid.UUID          `json:"patient_id"`
+	DiagnosisCohort       string             `json:"diagnosis_cohort"`
+	RequestedBy           uuid.UUID          `json:"requested_by"`
+	PpiApproverID         uuid.UUID          `json:"ppi_approver_id"`
+	KabidYanmedApproverID uuid.UUID          `json:"kabid_yanmed_approver_id"`
+	Reason                string             `json:"reason"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+}
+
 type AuditBtgDpoReview struct {
 	ReviewID   uuid.UUID          `json:"review_id"`
 	FacilityID uuid.UUID          `json:"facility_id"`
@@ -153,6 +167,42 @@ type AuditClaimOptimizationLedgerDefault struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
+type AuditEmpiLineage struct {
+	LineageID              uuid.UUID          `json:"lineage_id"`
+	FacilityID             uuid.UUID          `json:"facility_id"`
+	Action                 string             `json:"action"`
+	SourcePatientID        uuid.UUID          `json:"source_patient_id"`
+	TargetPatientID        uuid.UUID          `json:"target_patient_id"`
+	ActorID                uuid.UUID          `json:"actor_id"`
+	Reason                 string             `json:"reason"`
+	ReassignedEncounterIds []byte             `json:"reassigned_encounter_ids"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditEmpiLineage20262027 struct {
+	LineageID              uuid.UUID          `json:"lineage_id"`
+	FacilityID             uuid.UUID          `json:"facility_id"`
+	Action                 string             `json:"action"`
+	SourcePatientID        uuid.UUID          `json:"source_patient_id"`
+	TargetPatientID        uuid.UUID          `json:"target_patient_id"`
+	ActorID                uuid.UUID          `json:"actor_id"`
+	Reason                 string             `json:"reason"`
+	ReassignedEncounterIds []byte             `json:"reassigned_encounter_ids"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+}
+
+type AuditEmpiLineageDefault struct {
+	LineageID              uuid.UUID          `json:"lineage_id"`
+	FacilityID             uuid.UUID          `json:"facility_id"`
+	Action                 string             `json:"action"`
+	SourcePatientID        uuid.UUID          `json:"source_patient_id"`
+	TargetPatientID        uuid.UUID          `json:"target_patient_id"`
+	ActorID                uuid.UUID          `json:"actor_id"`
+	Reason                 string             `json:"reason"`
+	ReassignedEncounterIds []byte             `json:"reassigned_encounter_ids"`
+	CreatedAt              pgtype.Timestamptz `json:"created_at"`
+}
+
 type AuditSecurityViolation struct {
 	ViolationID     uuid.UUID          `json:"violation_id"`
 	FacilityID      uuid.UUID          `json:"facility_id"`
@@ -274,6 +324,69 @@ type ClinicalDpjpCosignApproval struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 }
 
+type ClinicalEncounter struct {
+	EncounterID        uuid.UUID          `json:"encounter_id"`
+	FacilityID         uuid.UUID          `json:"facility_id"`
+	PatientID          uuid.UUID          `json:"patient_id"`
+	UnitID             uuid.UUID          `json:"unit_id"`
+	DpjpID             uuid.UUID          `json:"dpjp_id"`
+	EncounterClass     string             `json:"encounter_class"`
+	SatusehatEncID     pgtype.Text        `json:"satusehat_enc_id"`
+	SpriNumber         pgtype.Text        `json:"spri_number"`
+	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	AirbornePrecaution bool               `json:"airborne_precaution"`
+	TbRoActive         bool               `json:"tb_ro_active"`
+	IsRestrictedSeg    bool               `json:"is_restricted_seg"`
+	BedID              uuid.NullUUID      `json:"bed_id"`
+	ConsentID          uuid.NullUUID      `json:"consent_id"`
+	InDischargeLounge  bool               `json:"in_discharge_lounge"`
+	Status             string             `json:"status"`
+	AdmittedAt         pgtype.Timestamptz `json:"admitted_at"`
+	DischargedAt       pgtype.Timestamptz `json:"discharged_at"`
+}
+
+type ClinicalEncounters20262027 struct {
+	EncounterID        uuid.UUID          `json:"encounter_id"`
+	FacilityID         uuid.UUID          `json:"facility_id"`
+	PatientID          uuid.UUID          `json:"patient_id"`
+	UnitID             uuid.UUID          `json:"unit_id"`
+	DpjpID             uuid.UUID          `json:"dpjp_id"`
+	EncounterClass     string             `json:"encounter_class"`
+	SatusehatEncID     pgtype.Text        `json:"satusehat_enc_id"`
+	SpriNumber         pgtype.Text        `json:"spri_number"`
+	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	AirbornePrecaution bool               `json:"airborne_precaution"`
+	TbRoActive         bool               `json:"tb_ro_active"`
+	IsRestrictedSeg    bool               `json:"is_restricted_seg"`
+	BedID              uuid.NullUUID      `json:"bed_id"`
+	ConsentID          uuid.NullUUID      `json:"consent_id"`
+	InDischargeLounge  bool               `json:"in_discharge_lounge"`
+	Status             string             `json:"status"`
+	AdmittedAt         pgtype.Timestamptz `json:"admitted_at"`
+	DischargedAt       pgtype.Timestamptz `json:"discharged_at"`
+}
+
+type ClinicalEncountersDefault struct {
+	EncounterID        uuid.UUID          `json:"encounter_id"`
+	FacilityID         uuid.UUID          `json:"facility_id"`
+	PatientID          uuid.UUID          `json:"patient_id"`
+	UnitID             uuid.UUID          `json:"unit_id"`
+	DpjpID             uuid.UUID          `json:"dpjp_id"`
+	EncounterClass     string             `json:"encounter_class"`
+	SatusehatEncID     pgtype.Text        `json:"satusehat_enc_id"`
+	SpriNumber         pgtype.Text        `json:"spri_number"`
+	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	AirbornePrecaution bool               `json:"airborne_precaution"`
+	TbRoActive         bool               `json:"tb_ro_active"`
+	IsRestrictedSeg    bool               `json:"is_restricted_seg"`
+	BedID              uuid.NullUUID      `json:"bed_id"`
+	ConsentID          uuid.NullUUID      `json:"consent_id"`
+	InDischargeLounge  bool               `json:"in_discharge_lounge"`
+	Status             string             `json:"status"`
+	AdmittedAt         pgtype.Timestamptz `json:"admitted_at"`
+	DischargedAt       pgtype.Timestamptz `json:"discharged_at"`
+}
+
 type ClinicalPatientAccessPolicy struct {
 	PolicyID        uuid.UUID          `json:"policy_id"`
 	FacilityID      uuid.UUID          `json:"facility_id"`
@@ -282,6 +395,121 @@ type ClinicalPatientAccessPolicy struct {
 	CareTeamUnitIds []uuid.UUID        `json:"care_team_unit_ids"`
 	Ds4pSensitivity string             `json:"ds4p_sensitivity"`
 	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CoreAntrolBooking struct {
+	BookingID                uuid.UUID          `json:"booking_id"`
+	FacilityID               uuid.UUID          `json:"facility_id"`
+	SlotID                   uuid.UUID          `json:"slot_id"`
+	PatientID                uuid.UUID          `json:"patient_id"`
+	EncounterID              uuid.NullUUID      `json:"encounter_id"`
+	KodeBooking              string             `json:"kode_booking"`
+	Channel                  string             `json:"channel"`
+	QueueNumber              int32              `json:"queue_number"`
+	WaitingZone              string             `json:"waiting_zone"`
+	AirbornePrecaution       bool               `json:"airborne_precaution"`
+	HasPrescription          bool               `json:"has_prescription"`
+	BiometricMethod          string             `json:"biometric_method"`
+	BiometricExceptionReason pgtype.Text        `json:"biometric_exception_reason"`
+	BiometricSupervisorID    uuid.NullUUID      `json:"biometric_supervisor_id"`
+	LastTaskID               int16              `json:"last_task_id"`
+	LastTaskAt               pgtype.Timestamptz `json:"last_task_at"`
+	Status                   string             `json:"status"`
+	CreatedAt                pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CoreAntrolTaskEvent struct {
+	TaskEventID   uuid.UUID          `json:"task_event_id"`
+	FacilityID    uuid.UUID          `json:"facility_id"`
+	BookingID     uuid.UUID          `json:"booking_id"`
+	KodeBooking   string             `json:"kode_booking"`
+	TaskID        int16              `json:"task_id"`
+	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
+	ActorID       uuid.UUID          `json:"actor_id"`
+	OutboxEventID uuid.UUID          `json:"outbox_event_id"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type CoreAntrolTaskEvents20262027 struct {
+	TaskEventID   uuid.UUID          `json:"task_event_id"`
+	FacilityID    uuid.UUID          `json:"facility_id"`
+	BookingID     uuid.UUID          `json:"booking_id"`
+	KodeBooking   string             `json:"kode_booking"`
+	TaskID        int16              `json:"task_id"`
+	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
+	ActorID       uuid.UUID          `json:"actor_id"`
+	OutboxEventID uuid.UUID          `json:"outbox_event_id"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type CoreAntrolTaskEventsDefault struct {
+	TaskEventID   uuid.UUID          `json:"task_event_id"`
+	FacilityID    uuid.UUID          `json:"facility_id"`
+	BookingID     uuid.UUID          `json:"booking_id"`
+	KodeBooking   string             `json:"kode_booking"`
+	TaskID        int16              `json:"task_id"`
+	OccurredAt    pgtype.Timestamptz `json:"occurred_at"`
+	ActorID       uuid.UUID          `json:"actor_id"`
+	OutboxEventID uuid.UUID          `json:"outbox_event_id"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
+type CoreBedRoom struct {
+	RoomID                     uuid.UUID          `json:"room_id"`
+	FacilityID                 uuid.UUID          `json:"facility_id"`
+	WardCode                   string             `json:"ward_code"`
+	RoomCode                   string             `json:"room_code"`
+	MaxBeds                    int32              `json:"max_beds"`
+	IsKrisExempt               bool               `json:"is_kris_exempt"`
+	KrisExemptReason           pgtype.Text        `json:"kris_exempt_reason"`
+	IsNegPressureIso           bool               `json:"is_neg_pressure_iso"`
+	CohortPolicy               string             `json:"cohort_policy"`
+	KrisBuildingPorosity       bool               `json:"kris_building_porosity"`
+	KrisVentilation6ach        bool               `json:"kris_ventilation_6ach"`
+	KrisLightingOk             bool               `json:"kris_lighting_ok"`
+	KrisBedAdjustable          bool               `json:"kris_bed_adjustable"`
+	KrisBedsideCabinet         bool               `json:"kris_bedside_cabinet"`
+	KrisTemp2026c              bool               `json:"kris_temp_20_26c"`
+	KrisSeparationGenderAgeInf bool               `json:"kris_separation_gender_age_inf"`
+	KrisMax4Beds               bool               `json:"kris_max_4_beds"`
+	KrisCurtainPartition       bool               `json:"kris_curtain_partition"`
+	KrisEnsuiteBathroom        bool               `json:"kris_ensuite_bathroom"`
+	KrisAccessibleBathroom     bool               `json:"kris_accessible_bathroom"`
+	KrisO2Outlet               bool               `json:"kris_o2_outlet"`
+	ActiveSexLock              pgtype.Text        `json:"active_sex_lock"`
+	ActiveAgeGroupLock         pgtype.Text        `json:"active_age_group_lock"`
+	NegPressurePa              pgtype.Float8      `json:"neg_pressure_pa"`
+	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt                  pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CoreDoctorScheduleSlot struct {
+	SlotID       uuid.UUID          `json:"slot_id"`
+	FacilityID   uuid.UUID          `json:"facility_id"`
+	PolyCode     string             `json:"poly_code"`
+	DoctorID     uuid.UUID          `json:"doctor_id"`
+	ScheduleDate pgtype.Date        `json:"schedule_date"`
+	SessionCode  string             `json:"session_code"`
+	QuotaTotal   int32              `json:"quota_total"`
+	QuotaUsed    int32              `json:"quota_used"`
+	Status       string             `json:"status"`
+	HfisRef      pgtype.Text        `json:"hfis_ref"`
+	CreatedAt    pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+}
+
+type CoreEmpiReviewQueue struct {
+	ReviewID           uuid.UUID          `json:"review_id"`
+	FacilityID         uuid.UUID          `json:"facility_id"`
+	CandidatePatientID uuid.UUID          `json:"candidate_patient_id"`
+	MatchedPatientID   uuid.UUID          `json:"matched_patient_id"`
+	MatchScore         float64            `json:"match_score"`
+	Status             string             `json:"status"`
+	ReviewedBy         uuid.NullUUID      `json:"reviewed_by"`
+	Notes              pgtype.Text        `json:"notes"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
 type CoreFacility struct {
@@ -293,20 +521,70 @@ type CoreFacility struct {
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 }
 
+type CoreGeneralConsent struct {
+	ConsentID               uuid.UUID          `json:"consent_id"`
+	FacilityID              uuid.UUID          `json:"facility_id"`
+	PatientID               uuid.UUID          `json:"patient_id"`
+	EncounterID             uuid.NullUUID      `json:"encounter_id"`
+	ConsentMode             string             `json:"consent_mode"`
+	SignerName              pgtype.Text        `json:"signer_name"`
+	SignerRelation          pgtype.Text        `json:"signer_relation"`
+	SignatureSha256         []byte             `json:"signature_sha256"`
+	PdpClauseAccepted       bool               `json:"pdp_clause_accepted"`
+	SatusehatClauseAccepted bool               `json:"satusehat_clause_accepted"`
+	PdfContentSha256        []byte             `json:"pdf_content_sha256"`
+	ArchiveUri              pgtype.Text        `json:"archive_uri"`
+	VerifiedBy              uuid.UUID          `json:"verified_by"`
+	SignedAt                pgtype.Timestamptz `json:"signed_at"`
+	DelayedDeadlineAt       pgtype.Timestamptz `json:"delayed_deadline_at"`
+	CompletedAt             pgtype.Timestamptz `json:"completed_at"`
+	CreatedAt               pgtype.Timestamptz `json:"created_at"`
+}
+
+type CoreLocationsBed struct {
+	BedID                uuid.UUID          `json:"bed_id"`
+	FacilityID           uuid.UUID          `json:"facility_id"`
+	RoomID               uuid.UUID          `json:"room_id"`
+	WardCode             string             `json:"ward_code"`
+	BedCode              string             `json:"bed_code"`
+	Status               string             `json:"status"`
+	DecontaminationUntil pgtype.Timestamptz `json:"decontamination_until"`
+	CurrentEncounterID   uuid.NullUUID      `json:"current_encounter_id"`
+	CurrentPatientID     uuid.NullUUID      `json:"current_patient_id"`
+	LastOccupantWasTbro  bool               `json:"last_occupant_was_tbro"`
+	CreatedAt            pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt            pgtype.Timestamptz `json:"updated_at"`
+}
+
 type CorePatient struct {
-	PatientID     uuid.UUID          `json:"patient_id"`
-	FacilityID    uuid.UUID          `json:"facility_id"`
-	NoRm          string             `json:"no_rm"`
-	NikCiphertext []byte             `json:"nik_ciphertext"`
-	NikBlindIdx   []byte             `json:"nik_blind_idx"`
-	IhsNumber     pgtype.Text        `json:"ihs_number"`
-	BpjsCardNo    pgtype.Text        `json:"bpjs_card_no"`
-	FullName      string             `json:"full_name"`
-	BirthDate     pgtype.Date        `json:"birth_date"`
-	Sex           string             `json:"sex"`
-	MergedIntoID  uuid.NullUUID      `json:"merged_into_id"`
-	IsMrX         bool               `json:"is_mr_x"`
-	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	PatientID           uuid.UUID          `json:"patient_id"`
+	FacilityID          uuid.UUID          `json:"facility_id"`
+	NoRm                string             `json:"no_rm"`
+	NikCiphertext       []byte             `json:"nik_ciphertext"`
+	NikBlindIdx         []byte             `json:"nik_blind_idx"`
+	IhsNumber           pgtype.Text        `json:"ihs_number"`
+	BpjsCardNo          pgtype.Text        `json:"bpjs_card_no"`
+	FullName            string             `json:"full_name"`
+	BirthDate           pgtype.Date        `json:"birth_date"`
+	Sex                 string             `json:"sex"`
+	MergedIntoID        uuid.NullUUID      `json:"merged_into_id"`
+	IsMrX               bool               `json:"is_mr_x"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	MotherName          pgtype.Text        `json:"mother_name"`
+	MotherPatientID     uuid.NullUUID      `json:"mother_patient_id"`
+	PhoneLast4          pgtype.Text        `json:"phone_last4"`
+	PassportOrKitas     pgtype.Text        `json:"passport_or_kitas"`
+	DinsosLetterRef     pgtype.Text        `json:"dinsos_letter_ref"`
+	IsUnknownIdentity   bool               `json:"is_unknown_identity"`
+	DistinguishingMarks pgtype.Text        `json:"distinguishing_marks"`
+	TempPhotoRef        pgtype.Text        `json:"temp_photo_ref"`
+	AirbornePrecaution  bool               `json:"airborne_precaution"`
+	TbRoActive          bool               `json:"tb_ro_active"`
+	TbBtaPositif        bool               `json:"tb_bta_positif"`
+	ConfirmedAllergies  []string           `json:"confirmed_allergies"`
+	FallRiskHigh        bool               `json:"fall_risk_high"`
+	IsDnr               bool               `json:"is_dnr"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
 }
 
 type CorePractitionerCredential struct {
