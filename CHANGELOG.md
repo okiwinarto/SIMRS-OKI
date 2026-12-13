@@ -2,6 +2,22 @@
 
 Semua perubahan penting pada proyek **Mega Project SIMRS UOBK RSD Sidawangi Provinsi Jawa Barat** didokumentasikan di berkas ini dengan standar Semantic Versioning (`MAJOR.MINOR.PATCH`).
 
+## [v1.2.0-p01] - 2026-12-13
+
+### Added
+- **Fondasi Monorepo & Core Services (`P01` — `services/simrs-core`, `deploy/environments/`, `scripts/`):**
+  - Workspace monorepo `go.work` (`Go 1.27.5`), `pnpm-workspace.yaml`, `.golangci.yml` (penjaga batas *bounded context* `depguard` untuk `billing`, `clinical`, & `mod_*`), serta `scripts/check-toolchain.ps1`.
+  - Topologi container standalone terisolasi pada `deploy/environments/{dev,staging,prod-single}/` (`PostgreSQL 18 + TimescaleDB 2.32 + pgvector`, `Valkey 9`, `NATS JetStream`, `Typesense 30.2`, `OpenBao 2`, `Keycloak 26`, `Flipt v1.62.1` dengan **29 flag `mod_*` dormant `enabled: false`**, & Envoy TLS `prod-single`), serta `scripts/dev-healthcheck.ps1`.
+  - Migrasi basis data `services/simrs-core/migrations/000001_core_rls_foundation.{up,down}.sql` + kueri aman `sqlc` (`internal/platform/db/sqlcgen/`) dengan `UUIDv7`, tabel terpartisi, `FORCE ROW LEVEL SECURITY` multi-fasilitas & relasi perawatan, serta role runtime non-superuser `simrs_app`.
+  - Paket platform inti (`services/simrs-core/internal/platform/`): `WithTenantTx` (`db`), `PatientContextGuard` `X-Context-Patient-Id -> HTTP 409`, `IdempotencyMiddleware` (`Valkey`/in-memory scoped key), `WriteProblem` RFC 9457, `ScrubPII` (`http`), `ValidateEnvironmentSafety` (`EnvGuard` di `config`), serta `Extension SPI` & `29`-module dormant gate (`registry` & `flags`).
+
+### Security
+- Menegakkan **Red Line #1 & #15** pada level basis data dan aplikasi: trigger `clinical.prevent_final_rme_mutation()` (`SQLSTATE 42501`), ledger append-only permanen `trg_immutable_claim_ledger`, pencabutan hak `DELETE` pada `simrs_app`, pemblokiran URL produksi di lingkungan non-produksi, validasi `MandatoryCapabilities` pada Extension SPI, serta pemetaan port Valkey dev ke `16379` untuk menghindari benturan rentang port terkecuali Windows (`6340–6439`).
+- Terverifikasi terhadap **live PostgreSQL 18** (`TestRLSFacilityIsolation`, `TestImmutableFinalRMETrigger42501`, `TestWithTenantTxDoesNotLeakAcrossPooledConns`): **15 PASS, 0 SKIP, 0 FAIL**, `golangci-lint` (`0 issues`), & `govulncheck` (`No vulnerabilities found`).
+
+### Changed
+- Menyinkronkan `.gitignore`, `.env.example`, `README.md`, dan `CHANGELOG.md` untuk rilis **`v1.2.0-p01`** pada branch `main`.
+
 ## [v1.1.1-plans] - 2026-12-12
 
 ### Added

@@ -1,6 +1,6 @@
 # Mega Project SIMRS — UOBK RSD Sidawangi Provinsi Jawa Barat
 
-**Versi Proyek:** `v1.1.1-plans` *(Cetak Biru + Rencana 18 Bagian + Profil 1–2 Server Eksisting & Isolasi Dev/Staging/Prod)*  
+**Versi Proyek:** `v1.2.0-p01` *(Fondasi Monorepo, PostgreSQL 18 FORCE RLS, Guard Keamanan, & Topologi Dev/Staging/Prod Terverifikasi Live)*  
 **Target Institusi:** UOBK Rumah Sakit Daerah (RSD) Sidawangi Provinsi Jawa Barat (Kabupaten Cirebon)  
 **Horizon Arsitektur:** 2026–2036+ (>10 Tahun) & Retensi Arsip RME ≥25 Tahun (2026–2051+)  
 **Kepemilikan Kode Sumber:** 100% Milik UOBK RSD Sidawangi / Pemerintah Provinsi Jawa Barat (**ADR-006**)
@@ -28,7 +28,7 @@ Versi **`v1.0.0-blueprint`** mengunci hasil riset mendalam 3 gelombang (`docs/re
 | :--- | :--- |
 | [`AGENTS.md`](AGENTS.md) | Konstitusi rekayasa wajib bagi engineer & multi-agent (`ADR-001`–`012`, struktur monorepo, **15 Garis Merah Mutlak**, & gerbang verifikasi CI). |
 | [`docs/adr/ADR-001-to-012-DECISION-LOG.md`](docs/adr/ADR-001-to-012-DECISION-LOG.md) | Catatan keputusan arsitektur resmi terkunci (**`ADR-001` s.d. `ADR-012`**) lengkap dengan konteks, opsi, konsekuensi, & referensi regulasi. |
-| [`CHANGELOG.md`](CHANGELOG.md) | Riwayat rilis berstandar Semantic Versioning (`v0.1.0-research` $\rightarrow$ `v0.2.0-research` $\rightarrow$ `v0.3.0-research` $\rightarrow$ **`v1.0.0-blueprint`**). |
+| [`CHANGELOG.md`](CHANGELOG.md) | Riwayat rilis berstandar Semantic Versioning (`v0.1.0-research` $\rightarrow$ `v1.0.0-blueprint` $\rightarrow$ `v1.1.1-plans` $\rightarrow$ **`v1.2.0-p01`**). |
 | [`.gitignore`](.gitignore) & [`.env.example`](.env.example) | Proteksi kebocoran kredensial/PHI/DICOM/kunci privat dan templat variabel lingkungan non-rahasia (injeksi runtime via **OpenBao `v2.7.3`**). |
 
 ### 2. Spesifikasi Bisnis, Produk & Peta Jalan Implementasi
@@ -82,6 +82,6 @@ Versi **`v1.0.0-blueprint`** mengunci hasil riset mendalam 3 gelombang (`docs/re
 
 ## Tata Kelola Git & Langkah Awal Menuju Wave 1 MVP
 
-- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola dengan kontrol versi Git (`v1.0.0-blueprint` $\rightarrow$ `v1.1.0-plans` $\rightarrow$ **`v1.1.1-plans`**). Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
+- **Inisialisasi Git & Tag Versi:** Repositori ini dikelola dengan kontrol versi Git (`v1.0.0-blueprint` $\rightarrow$ `v1.1.0-plans` $\rightarrow$ `v1.1.1-plans` $\rightarrow$ **`v1.2.0-p01`**). Sebelum menghubungkan dan melakukan `git push` ke *remote repository* internal institusi (GitLab/Gitea Pemprov Jabar atau organisasi privat resmi), pastikan remote berasal dari jaringan privat terotorisasi dan jalankan pemeriksaan `.gitignore` (`git status`) agar nol berkas `.env` maupun kunci rahasia ikut terkirim.
 - **Konfigurasi Lingkungan:** Salin `.env.example` menjadi `.env` hanya untuk lingkungan pengembangan lokal (*sandbox* tanpa data pasien nyata/PHI) dan gunakan **OpenBao `v2.7.3`** untuk seluruh rahasia lingkungan uji terintegrasi dan produksi.
-- **Tahap Berikutnya:** Mulai eksekusi **`P01`** sesuai [`docs/plans/P01-monorepo-core-foundation.md`](docs/plans/P01-monorepo-core-foundation.md) (*check toolchain* Windows, inisialisasi workspace, sandbox Docker dev, migrasi `PG 18 + FORCE RLS`, `WithTenantTx`, & Extension SPI).
+- **Tahap Berikutnya:** Eksekusi **`P02`** sesuai [`docs/plans/P02-design-system-and-rme-shell.md`](docs/plans/P02-design-system-and-rme-shell.md) (`@simrs/design-tokens` *Daylight/Night-Shift `#0F172A`*, `apps/simrs-desk` *React 19.3 + Tailwind 4.3.5*, `PatientContextBannerLock` `HTTP 409`, *Offline-First OPFS* WebCrypto, dan *Clinical Evidence Chips* bebas nominal rupiah).
