@@ -66,3 +66,20 @@ func TestCollectExternalURLsUsesCanonicalEnvExampleKeys(t *testing.T) {
 	require.Len(t, urls, 2)
 	require.Error(t, config.ValidateEnvironmentSafety("staging", urls))
 }
+
+func TestBuildRouterMountsIAMRoutesWhenEnabled(t *testing.T) {
+	t.Parallel()
+
+	env := map[string]string{
+		"IAM_ENABLED":         "true",
+		"KEYCLOAK_ISSUER_URL": "https://iam.internal.local/realms/rsd-sidawangi",
+		"OIDC_JWKS_URL":       "http://127.0.0.1:8080/realms/rsd-sidawangi/protocol/openid-connect/certs",
+	}
+	router, err := buildRouter("development", func(k string) string { return env[k] }, newScrubbedLogger(io.Discard))
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/iam/me", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+}

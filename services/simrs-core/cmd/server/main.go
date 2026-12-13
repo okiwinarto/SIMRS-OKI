@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/iam"
 	"github.com/rsd-sidawangi/simrs-core/internal/modules/mod_stub_dormant"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/config"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/flags"
@@ -46,9 +48,15 @@ func run(getenv func(string) string, logger *slog.Logger) error {
 		addr = ":8080"
 	}
 
-	router, err := buildRouter(simrsEnv, getenv, logger)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	router, cleanup, err := buildRouterWithContext(ctx, simrsEnv, getenv, logger)
 	if err != nil {
 		return err
+	}
+	if cleanup != nil {
+		defer cleanup()
 	}
 
 	srv := &http.Server{
@@ -59,9 +67,6 @@ func run(getenv func(string) string, logger *slog.Logger) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	serveErrCh := make(chan error, 1)
 	go func() {
@@ -106,6 +111,14 @@ func CollectExternalURLsFromEnv(getenv func(string) string) []string {
 }
 
 func buildRouter(simrsEnv string, getenv func(string) string, logger *slog.Logger) (chi.Router, error) {
+	r, cleanup, err := buildRouterWithContext(context.Background(), simrsEnv, getenv, logger)
+	if cleanup != nil {
+		cleanup()
+	}
+	return r, err
+}
+
+func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(string) string, logger *slog.Logger) (chi.Router, func(), error) {
 	r := chi.NewRouter()
 	idempStore := httpplatform.NewInMemoryIdempotencyStore()
 	r.Use(httpplatform.PatientContextGuard())
@@ -138,18 +151,69 @@ func buildRouter(simrsEnv string, getenv func(string) string, logger *slog.Logge
 		}
 	}
 
+	var cleanupFn func()
+	if strings.EqualFold(strings.TrimSpace(getenv("IAM_ENABLED")), "true") {
+		issuer := strings.TrimSpace(getenv("KEYCLOAK_ISSUER_URL"))
+		audience := strings.TrimSpace(getenv("KEYCLOAK_CLIENT_ID"))
+		if audience == "" {
+			audience = "simrs-core-api"
+		}
+		jwksURL := strings.TrimSpace(getenv("OIDC_JWKS_URL"))
+		if jwksURL == "" && issuer != "" {
+			jwksURL = strings.TrimRight(issuer, "/") + "/protocol/openid-connect/certs"
+		}
+		provider, err := iam.NewJWKSKeyProvider(jwksURL, simrsEnv == "production")
+		if err != nil {
+			return nil, nil, err
+		}
+
+		var pdp iam.PolicyEvaluator = iam.NewLocalPolicyEngine()
+		if cerbosURL := strings.TrimSpace(getenv("CERBOS_HTTP_URL")); cerbosURL != "" {
+			cerbosClient, cErr := iam.NewCerbosHTTPClient(cerbosURL)
+			if cErr != nil {
+				return nil, nil, cErr
+			}
+			pdp = cerbosClient
+		}
+
+		var pool *pgxpool.Pool
+		if pgDSN := strings.TrimSpace(getenv("PG_DSN")); pgDSN != "" {
+			p, pErr := pgxpool.New(ctx, pgDSN)
+			if pErr != nil {
+				return nil, nil, pErr
+			}
+			pool = p
+			cleanupFn = pool.Close
+		}
+
+		violLogger := iam.NewPGViolationLogger(pool)
+		credGate := iam.NewCredentialGate(iam.NewPGCredentialStore(pool), violLogger)
+		btgSvc := iam.NewBTGService(pool, pdp, violLogger)
+
+		iam.MountRoutes(r, iam.RouterConfig{
+			Verifier:        iam.NewOIDCVerifier(issuer, audience, provider),
+			PDP:             pdp,
+			CredGate:        credGate,
+			BTG:             btgSvc,
+			ViolationLogger: violLogger,
+		})
+	}
+
 	extRegistry := registry.NewRegistry(eval, registry.DenyAllCapabilities{})
 	for _, stub := range []registry.ModulePlugin{
 		mod_stub_dormant.NewRadiotherapyStubPlugin(),
 		mod_stub_dormant.NewMCUStubPlugin(),
 	} {
 		if err := extRegistry.Register(stub); err != nil {
-			return nil, err
+			if cleanupFn != nil {
+				cleanupFn()
+			}
+			return nil, nil, err
 		}
 	}
 	extRegistry.MountRoutes(r)
 
-	return r, nil
+	return r, cleanupFn, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

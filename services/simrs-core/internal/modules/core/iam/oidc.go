@@ -345,21 +345,21 @@ func OIDCAuthMiddleware(verifier *OIDCVerifier, violationLogger SecurityViolatio
 			authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
 			const prefix = "Bearer "
 			if !strings.HasPrefix(authHeader, prefix) {
-				httpplatform.WriteProblem(w, r, http.StatusUnauthorized, "urn:simrs:err:unauthenticated", "Token Autentikasi Diperlukan", "Header Authorization Bearer wajib disertakan.")
+				httpplatform.WriteProblem(w, r, http.StatusUnauthorized, "Token Autentikasi Diperlukan", "Header Authorization Bearer wajib disertakan.", "urn:simrs:err:unauthenticated")
 				return
 			}
 
 			tokenStr := strings.TrimSpace(strings.TrimPrefix(authHeader, prefix))
 			principal, err := verifier.VerifyToken(r.Context(), tokenStr)
 			if err != nil {
-				httpplatform.WriteProblem(w, r, http.StatusUnauthorized, "urn:simrs:err:invalid-token", "Token Autentikasi Tidak Valid", "Sesi OIDC tidak valid atau sudah kedaluwarsa.")
+				httpplatform.WriteProblem(w, r, http.StatusUnauthorized, "Token Autentikasi Tidak Valid", "Sesi OIDC tidak valid atau sudah kedaluwarsa.", "urn:simrs:err:invalid-token")
 				return
 			}
 
 			rawFacility := strings.TrimSpace(r.Header.Get("X-Facility-Id"))
 			facilityID, err := uuid.Parse(rawFacility)
 			if err != nil || facilityID == uuid.Nil {
-				httpplatform.WriteProblem(w, r, http.StatusBadRequest, "urn:simrs:err:missing-facility-id", "Header X-Facility-Id Diperlukan", "Header X-Facility-Id wajib berisi UUID fasilitas yang sah.")
+				httpplatform.WriteProblem(w, r, http.StatusBadRequest, "Header X-Facility-Id Diperlukan", "Header X-Facility-Id wajib berisi UUID fasilitas yang sah.", "urn:simrs:err:missing-facility-id")
 				return
 			}
 
@@ -380,7 +380,7 @@ func OIDCAuthMiddleware(verifier *OIDCVerifier, violationLogger SecurityViolatio
 						CorrelationID:   r.Header.Get("X-Correlation-Id"),
 					})
 				}
-				httpplatform.WriteProblem(w, r, http.StatusForbidden, "urn:simrs:err:cross-facility-forbidden", "Akses Fasilitas Ditolak", "Akun Anda tidak memiliki otorisasi untuk fasilitas yang diminta.")
+				httpplatform.WriteProblem(w, r, http.StatusForbidden, "Akses Fasilitas Ditolak", "Akun Anda tidak memiliki otorisasi untuk fasilitas yang diminta.", "urn:simrs:err:cross-facility-forbidden")
 				return
 			}
 

@@ -116,7 +116,7 @@ func (c *CerbosHTTPClient) Evaluate(ctx context.Context, req AccessRequest) (Pol
 		return deny("PDP_UNAVAILABLE_FAIL_CLOSED", "Gagal menyusun payload Cerbos", false), err
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.checkURL, bytes.NewReader(rawBody))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.checkURL, bytes.NewReader(rawBody)) // #nosec G704 -- checkURL validated in NewCerbosHTTPClient
 	if err != nil {
 		return deny("PDP_UNAVAILABLE_FAIL_CLOSED", "Gagal membuat request Cerbos", false), err
 	}
