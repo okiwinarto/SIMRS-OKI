@@ -17,6 +17,8 @@ import {
   bindTabPatientContext,
   type ActivePatientContext,
 } from './context/patientContextStore';
+import { formatDisplayNoRM } from './features/front-office/damm';
+import { FrontOfficeWorkspace } from './features/front-office/FrontOfficeWorkspace';
 import { ThemeProvider, useClinicalTheme } from './theme/ThemeProvider';
 
 const queryClient = new QueryClient();
@@ -79,6 +81,8 @@ function LasaDrugName({ label }: { label: string }) {
 
 function ClinicalDeskWorkspace() {
   const { mode, toggleTheme } = useClinicalTheme();
+  const [workspaceMode, setWorkspaceMode] = useState<'clinical' | 'front-office'>('clinical');
+  const [tabPatient, setTabPatient] = useState<ActivePatientContext>(DEMO_SYNTHETIC_PATIENT);
   const [activeTab, setActiveTab] = useState<ClinicalTabId>('soap');
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
@@ -89,8 +93,8 @@ function ClinicalDeskWorkspace() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    bindTabPatientContext(DEMO_SYNTHETIC_PATIENT);
-  }, []);
+    bindTabPatientContext(tabPatient);
+  }, [tabPatient]);
 
   const activeTabLabel =
     CLINICAL_TABS.find((t) => t.id === activeTab)?.label ?? 'SOAP / CPPT';
@@ -103,13 +107,39 @@ function ClinicalDeskWorkspace() {
           <span className="text-sm font-bold tracking-tight text-[var(--text-primary)]">
             SIMRS UOBK RSD Sidawangi
           </span>
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2.5 py-1 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
-          >
-            Pencarian Cepat (Ctrl+K)
-          </button>
+          <nav aria-label="Pemilih Workspace Utama" className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('clinical')}
+              className={`rounded border px-2.5 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] ${
+                workspaceMode === 'clinical'
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-rail)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              RME Klinis
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode('front-office')}
+              className={`rounded border px-2.5 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)] ${
+                workspaceMode === 'front-office'
+                  ? 'border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-rail)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              Front-Office, Antrol &amp; KRIS
+            </button>
+          </nav>
+          {workspaceMode === 'clinical' ? (
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2.5 py-1 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
+            >
+              Pencarian Cepat (Ctrl+K)
+            </button>
+          ) : null}
         </div>
 
         <div className="flex items-center gap-2">
@@ -130,19 +160,41 @@ function ClinicalDeskWorkspace() {
         </div>
       </header>
 
-      <PatientContextBannerLock context={DEMO_SYNTHETIC_PATIENT} />
+      <PatientContextBannerLock context={tabPatient} />
 
-      <CommandPalette
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        open={paletteOpen}
-        onOpenChange={setPaletteOpen}
-      />
+      {workspaceMode === 'front-office' ? (
+        <FrontOfficeWorkspace
+          onActivePatientChange={(selected) =>
+            setTabPatient({
+              patientId: selected.patient_id,
+              encounterId: 'front-office-pending',
+              noRm: selected.display_no_rm || formatDisplayNoRM(selected.no_rm),
+              fullName: selected.full_name,
+              birthDate: selected.birth_date.slice(0, 10),
+              ageLabel: '',
+              payerLabel: selected.is_mr_x ? 'IGD Tanpa Identitas' : 'Registrasi Aktif',
+              roomLabel: selected.airborne_precaution ? 'Zona Pagoda (Airborne)' : 'Front-Office',
+              allergies: selected.confirmed_allergies,
+              isTbRoAirborne: selected.airborne_precaution || selected.tb_ro_active,
+              fallRiskHigh: selected.fall_risk_high,
+              isDnr: selected.is_dnr,
+              contextNonce: globalThis.crypto.randomUUID(),
+            })
+          }
+        />
+      ) : (
+        <>
+          <CommandPalette
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            open={paletteOpen}
+            onOpenChange={setPaletteOpen}
+          />
 
-      <ClinicalWorkspaceShell
-        isOffline={isOffline}
-        onSaveDraft={() => setStatusNotice('Draf klinis tersimpan lokal & siap sinkron.')}
-        onSignTte={() => setStatusNotice('Siap memverifikasi tanda tangan TTE BSrE / NFC.')}
+          <ClinicalWorkspaceShell
+            isOffline={isOffline}
+            onSaveDraft={() => setStatusNotice('Draf klinis tersimpan lokal & siap sinkron.')}
+            onSignTte={() => setStatusNotice('Siap memverifikasi tanda tangan TTE BSrE / NFC.')}
         leftRail={
           <div className="space-y-3">
             <h2 className="text-sm font-bold text-[var(--text-primary)]">
@@ -246,7 +298,9 @@ function ClinicalDeskWorkspace() {
             }
           />
         }
-      />
+          />
+        </>
+      )}
     </div>
   );
 }

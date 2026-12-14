@@ -207,6 +207,35 @@ func TestLocalPolicyEngine4DDecisions(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.True(t, d6withCosign.Allowed)
+
+	// 7) Least-privilege Front-Office & Red Line #15 protections
+	readOnlyClaims := &iam.Principal{ActorID: uuid.Must(uuid.NewV7()), FacilityIDs: []uuid.UUID{facID}, ActiveFacilityID: facID, Roles: []string{"READ_ONLY_CLAIM_EVIDENCE"}}
+	frontClerk := &iam.Principal{ActorID: uuid.Must(uuid.NewV7()), FacilityIDs: []uuid.UUID{facID}, ActiveFacilityID: facID, Roles: []string{"FRONT_OFFICE"}}
+	komitePPI := &iam.Principal{ActorID: uuid.Must(uuid.NewV7()), FacilityIDs: []uuid.UUID{facID}, ActiveFacilityID: facID, Roles: []string{"KOMITE_PPI"}}
+
+	for _, tc := range []struct {
+		principal *iam.Principal
+		action    string
+		wantAllow bool
+	}{
+		{readOnlyClaims, "read_kris", true},
+		{readOnlyClaims, "wristband_zpl", false},
+		{frontClerk, "register", true},
+		{frontClerk, "bed_ready", false},
+		{frontClerk, "hvac_telemetry", false},
+		{frontClerk, "bed_surge_approve", false},
+		{komitePPI, "bed_surge_approve", true},
+		{komitePPI, "hvac_telemetry", true},
+	} {
+		dec, fErr := pdp.Evaluate(context.Background(), iam.AccessRequest{
+			Principal:    tc.principal,
+			ResourceKind: "front_office",
+			Action:       tc.action,
+			FacilityID:   facID,
+		})
+		require.NoError(t, fErr)
+		require.Equalf(t, tc.wantAllow, dec.Allowed, "action %s for roles %v", tc.action, tc.principal.Roles)
+	}
 }
 
 func TestCerbosHTTPClientFailClosed(t *testing.T) {
@@ -285,6 +314,7 @@ func TestCerbosYAMLPoliciesParseAndContainMandatoryRules(t *testing.T) {
 		"clinical_order.yaml",
 		"claim_workbench.yaml",
 		"break_the_glass.yaml",
+		"front_office.yaml",
 	}
 
 	var combinedText string

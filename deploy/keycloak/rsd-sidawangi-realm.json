@@ -47,7 +47,11 @@
       { "name": "READ_ONLY_CLAIM_EVIDENCE", "description": "Koder Casemix / Verifikator / TKMKB / Auditor SPI (Red Line #15)" },
       { "name": "BENDAHARA_BLUD", "description": "Bendahara & Akuntansi BLUD" },
       { "name": "DPO_PPDP", "description": "Pejabat Pelindung Data Pribadi (Audit BTG < 24 jam)" },
-      { "name": "PPDS_RESIDEN", "description": "Peserta Didik Klinis (Wajib Co-Sign DPJP, Red Line #14)" }
+      { "name": "PPDS_RESIDEN", "description": "Peserta Didik Klinis (Wajib Co-Sign DPJP, Red Line #14)" },
+      { "name": "EMPI_STEWARD", "description": "Kepala Rekam Medis / Data Steward (Wewenang Eksklusif Merge & Unmerge EMPI)" },
+      { "name": "FRONT_OFFICE", "description": "Petugas Pendaftaran / Admisi Rawat Inap / Antrean" },
+      { "name": "KOMITE_PPI", "description": "Komite Pencegahan dan Pengendalian Infeksi (Cohort & Surge Override)" },
+      { "name": "KABID_YANMED", "description": "Kepala Bidang Pelayanan Medis (Persetujuan Dual Surge Override)" }
     ]
   },
   "clients": [

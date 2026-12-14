@@ -1,0 +1,98 @@
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  version: "default"
+  resource: "front_office"
+  importDerivedRoles:
+    - simrs_derived_roles
+  rules:
+    - actions: ["wristband_zpl", "register", "quick_mrx", "merge", "unmerge", "checkin", "antrol_task", "bed_allocate", "bed_transfer", "discharge_lounge", "bed_ready", "consent_record", "bed_manage", "hvac_telemetry", "bed_surge_request", "bed_surge_approve"]
+      effect: EFFECT_DENY
+      roles:
+        - READ_ONLY_CLAIM_EVIDENCE
+
+    - actions: ["search", "read_kris"]
+      effect: EFFECT_ALLOW
+      roles:
+        - FRONT_OFFICE
+        - EMPI_STEWARD
+        - DPJP
+        - PERAWAT
+        - KOMITE_PPI
+        - KABID_YANMED
+        - APOTEKER
+        - READ_ONLY_CLAIM_EVIDENCE
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["merge", "unmerge"]
+      effect: EFFECT_ALLOW
+      roles:
+        - EMPI_STEWARD
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["register", "quick_mrx", "checkin", "consent_record", "wristband_zpl"]
+      effect: EFFECT_ALLOW
+      roles:
+        - FRONT_OFFICE
+        - EMPI_STEWARD
+        - PERAWAT
+        - DPJP
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["antrol_task"]
+      effect: EFFECT_ALLOW
+      roles:
+        - FRONT_OFFICE
+        - PERAWAT
+        - DPJP
+        - APOTEKER
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["bed_allocate", "bed_transfer", "discharge_lounge"]
+      effect: EFFECT_ALLOW
+      roles:
+        - FRONT_OFFICE
+        - PERAWAT
+        - DPJP
+        - KOMITE_PPI
+        - KABID_YANMED
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["bed_ready"]
+      effect: EFFECT_ALLOW
+      roles:
+        - PERAWAT
+        - KOMITE_PPI
+        - KABID_YANMED
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["bed_manage", "hvac_telemetry", "bed_surge_approve"]
+      effect: EFFECT_ALLOW
+      roles:
+        - KOMITE_PPI
+        - KABID_YANMED
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
+
+    - actions: ["bed_surge_request"]
+      effect: EFFECT_ALLOW
+      roles:
+        - DPJP
+        - PERAWAT
+        - KOMITE_PPI
+        - KABID_YANMED
+      condition:
+        match:
+          expr: request.principal.attr.active_facility_id == request.resource.attr.facility_id
