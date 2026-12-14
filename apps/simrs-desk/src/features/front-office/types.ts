@@ -62,7 +62,7 @@ export interface RegisterPatientRequest {
   bpjs_card_no?: string;
   full_name: string;
   birth_date: string;
-  sex: 'L' | 'P' | 'TIDAK_DIKETAHUI';
+  sex: 'L' | 'P' | 'U';
   is_newborn?: boolean;
   mother_name?: string;
   mother_patient_id?: string;
@@ -80,7 +80,7 @@ export interface RegisterPatientRequest {
 }
 
 export interface QuickMrXRequest {
-  estimated_sex: 'L' | 'P' | 'TIDAK_DIKETAHUI';
+  estimated_sex: 'L' | 'P' | 'U';
   distinguishing_marks: string;
   temp_photo_ref?: string;
   approximate_birth_year?: number;
@@ -134,7 +134,7 @@ export type BiometricMethod =
 export interface BookSlotRequest {
   slot_id: string;
   patient_id: string;
-  encounter_class: 'RAWAT_JALAN' | 'IGD';
+  encounter_class: 'RJ' | 'IGD' | 'RI' | 'ICU' | 'IBS' | 'VK' | 'HOME_CARE';
   unit_id: string;
   dpjp_id: string;
   channel: AntrolChannel;
@@ -214,6 +214,7 @@ export interface KRISDashboard {
 
 export type BedStatus =
   | 'AVAILABLE'
+  | 'RESERVED'
   | 'OCCUPIED'
   | 'DISCHARGE_LOUNGE'
   | 'CLEANING'
@@ -227,21 +228,33 @@ export interface BedInventoryItem {
   room_code: string;
   bed_code: string;
   status: BedStatus;
-  cohort_policy: 'GENERAL' | 'TB_RO_ISOLATION' | 'ISOLATION_SINGLE';
+  cohort_policy: 'GENERAL' | 'TB_RO_COHORT' | 'TB_SENSITIVE_COHORT' | 'ISOLATION_SINGLE';
   is_neg_pressure_iso: boolean;
   neg_pressure_pa?: number;
-  active_sex_lock?: 'L' | 'P';
-  active_age_group_lock?: 'ANAK' | 'DEWASA' | 'LANSIA';
+  active_sex_lock?: 'L' | 'P' | 'U';
+  active_age_group_lock?: 'DEWASA' | 'ANAK' | 'NEONATUS';
   decontamination_until?: string;
   ipsrs_ticket_outbox_id?: string;
 }
 
-export interface SurgeOverrideApproval {
+export interface SurgeApprovalRequest {
+  room_id: string;
+  patient_id: string;
+  diagnosis_cohort: string;
+  reason: string;
+}
+
+export interface SurgeApprovalRecord {
+  approval_id: string;
+  facility_id: string;
+  room_id: string;
+  patient_id: string;
   diagnosis_cohort: string;
   requested_by: string;
-  ppi_approver_id: string;
-  kabid_yanmed_approver_id: string;
-  reason: string;
+  ppi_approver_id?: string;
+  kabid_yanmed_approver_id?: string;
+  expires_at: string;
+  consumed_at?: string;
 }
 
 export interface AllocateBedRequest {
@@ -249,7 +262,7 @@ export interface AllocateBedRequest {
   encounter_id: string;
   bed_id: string;
   consent_id?: string;
-  surge_override?: SurgeOverrideApproval;
+  surge_approval_id?: string;
 }
 
 export interface AllocationResult {

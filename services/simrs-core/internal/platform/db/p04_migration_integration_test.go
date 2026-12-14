@@ -39,17 +39,23 @@ func TestP04MigrationSQLInvariants(t *testing.T) {
 		"core.bed_rooms",
 		"core.locations_beds",
 		"audit.bed_surge_overrides",
+		"core.bed_surge_approvals",
 		"core.general_consents",
 		"CHECK (is_kris_exempt OR max_beds <= 4)",
 		"trg_immutable_empi_lineage",
 		"trg_no_truncate_empi_lineage",
+		"trg_immutable_clinical_encounters",
+		"trg_no_truncate_clinical_encounters",
 		"trg_immutable_antrol_task_events",
 		"trg_no_truncate_antrol_task_events",
 		"trg_immutable_bed_surge_overrides",
 		"trg_no_truncate_bed_surge_overrides",
+		"trg_immutable_general_consents",
+		"trg_no_truncate_general_consents",
 		"GRANT SELECT, INSERT ON audit.empi_lineage TO simrs_app;",
 		"GRANT SELECT, INSERT ON core.antrol_task_events TO simrs_app;",
 		"GRANT SELECT, INSERT ON audit.bed_surge_overrides TO simrs_app;",
+		"GRANT SELECT, INSERT, UPDATE (completed_at, patient_id) ON core.general_consents TO simrs_app;",
 	}
 	for _, fragment := range requiredFragments {
 		require.Containsf(t, sqlText, fragment, "000003 migration must enforce %q", fragment)
@@ -91,7 +97,7 @@ func TestP04MigrationLivePG18RLSUniqueAndImmutability(t *testing.T) {
 	blindHash := sha256.Sum256([]byte("3209010101900001-" + s1))
 	dob := pgtype.Date{Time: time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), Valid: true}
 
-	var pat1ID, pat2ID, roomID, bedID, slotID, bookingID, lineageID, taskEventID, overrideID uuid.UUID
+	var pat1ID, pat2ID, roomID, bedID, slotID, bookingID, lineageID, taskEventID, overrideID, consentID, closedEncID uuid.UUID
 
 	// 1. Insert patient in F1 + KRIS room + bed + slot + booking + task event + consent
 	err = db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f1.FacilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
@@ -228,7 +234,7 @@ func TestP04MigrationLivePG18RLSUniqueAndImmutability(t *testing.T) {
 
 		sigHash := sha256.Sum256([]byte("sig"))
 		pdfHash := sha256.Sum256([]byte("%PDF-1.7"))
-		_, gcErr := qt.InsertGeneralConsent(ctx, sqlcgen.InsertGeneralConsentParams{
+		gc, gcErr := qt.InsertGeneralConsent(ctx, sqlcgen.InsertGeneralConsentParams{
 			FacilityID:              f1.FacilityID,
 			PatientID:               pat1ID,
 			ConsentMode:             "SIGNED_DIGITAL",
@@ -242,7 +248,31 @@ func TestP04MigrationLivePG18RLSUniqueAndImmutability(t *testing.T) {
 			SignedAt:                pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
 			CompletedAt:             pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
 		})
-		return gcErr
+		if gcErr != nil {
+			return gcErr
+		}
+		consentID = gc.ConsentID
+
+		ce, ceErr := qt.CreateEncounter(ctx, sqlcgen.CreateEncounterParams{
+			FacilityID:     f1.FacilityID,
+			PatientID:      pat1ID,
+			UnitID:         roomID,
+			DpjpID:         actorID,
+			EncounterClass: "RI",
+		})
+		if ceErr != nil {
+			return ceErr
+		}
+		if _, stErr := qt.UpdateEncounterStatus(ctx, sqlcgen.UpdateEncounterStatusParams{
+			FacilityID:   f1.FacilityID,
+			EncounterID:  ce.EncounterID,
+			Status:       "DISCHARGED",
+			DischargedAt: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
+		}); stErr != nil {
+			return stErr
+		}
+		closedEncID = ce.EncounterID
+		return nil
 	})
 	require.NoError(t, err)
 
@@ -306,6 +336,11 @@ func TestP04MigrationLivePG18RLSUniqueAndImmutability(t *testing.T) {
 		{"empi_lineage update", `UPDATE audit.empi_lineage SET reason = 'tampered' WHERE lineage_id = $1`, lineageID},
 		{"antrol_task_events update", `UPDATE core.antrol_task_events SET task_id = 7 WHERE task_event_id = $1`, taskEventID},
 		{"bed_surge_overrides delete", `DELETE FROM audit.bed_surge_overrides WHERE override_id = $1`, overrideID},
+		{"general_consents delete", `DELETE FROM core.general_consents WHERE consent_id = $1`, consentID},
+		{"general_consents update signed", `UPDATE core.general_consents SET pdp_clause_accepted = false WHERE consent_id = $1`, consentID},
+		{"general_consents update completed_at signed", `UPDATE core.general_consents SET completed_at = now() WHERE consent_id = $1`, consentID},
+		{"clinical_encounters delete", `DELETE FROM clinical.encounters WHERE encounter_id = $1`, closedEncID},
+		{"clinical_encounters update closed without lineage", `UPDATE clinical.encounters SET patient_id = gen_random_uuid() WHERE encounter_id = $1`, closedEncID},
 	} {
 		errImm := db.WithTenantTx(ctx, pool, db.TenantContext{FacilityID: f1.FacilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
 			_, execErr := tx.Exec(ctx, tc.sql, tc.id)
@@ -313,5 +348,18 @@ func TestP04MigrationLivePG18RLSUniqueAndImmutability(t *testing.T) {
 		})
 		var pgImm *pgconn.PgError
 		require.Truef(t, errors.As(errImm, &pgImm) && pgImm.Code == "42501", "expected 42501 for %s, got %v", tc.name, errImm)
+	}
+
+	// 6. Verify TRUNCATE triggers reject with 42501 (using admin pool without ownership privilege masking)
+	adminDSN := os.Getenv("SIMRS_TEST_PG_ADMIN_DSN")
+	if adminDSN != "" {
+		adminPool, aErr := pgxpool.New(ctx, adminDSN)
+		require.NoError(t, aErr)
+		defer adminPool.Close()
+		for _, tbl := range []string{"core.general_consents", "clinical.encounters"} {
+			_, tErr := adminPool.Exec(ctx, "TRUNCATE TABLE "+tbl)
+			var pgTrunc *pgconn.PgError
+			require.Truef(t, errors.As(tErr, &pgTrunc) && pgTrunc.Code == "42501", "expected 42501 TRUNCATE on %s, got %v", tbl, tErr)
+		}
 	}
 }

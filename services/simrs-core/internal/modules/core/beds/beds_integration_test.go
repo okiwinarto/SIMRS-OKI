@@ -14,6 +14,7 @@ import (
 
 	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/beds"
 	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/empi"
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/iam"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db/sqlcgen"
 )
@@ -120,6 +121,7 @@ func TestBedsLivePG18KRISCohortUVCHVACConsentAndADT(t *testing.T) {
 				DpjpID:             dpjpID,
 				EncounterClass:     encClass,
 				EsiLevel:           esi,
+				DiagnosisCohort:    pgtype.Text{String: "PNEUMONIA_PARU", Valid: true},
 				AirbornePrecaution: tbro,
 				TbRoActive:         tbro,
 			})
@@ -142,6 +144,14 @@ func TestBedsLivePG18KRISCohortUVCHVACConsentAndADT(t *testing.T) {
 		BedID:       bedMawar1.BedID,
 	})
 	require.ErrorIs(t, errNoConsent, beds.ErrGeneralConsentRequired)
+
+	// DELAYED_EMERGENCY denied for non-IGD encounter EVEN if client claims ESILevel=1 (I5)
+	_, errSpoofDelay := consentSvc.RecordDelayedEmergencyConsent(ctx, fac.FacilityID, actorID, beds.DelayedConsentRequest{
+		PatientID:   adultMale,
+		EncounterID: encMale,
+		ESILevel:    1,
+	})
+	require.ErrorIs(t, errSpoofDelay, beds.ErrDelayedConsentEmergencyOnly)
 
 	// DELAYED_EMERGENCY denied for ESI != 1/2
 	_, errBadDelay := consentSvc.RecordDelayedEmergencyConsent(ctx, fac.FacilityID, actorID, beds.DelayedConsentRequest{
@@ -235,7 +245,7 @@ func TestBedsLivePG18KRISCohortUVCHVACConsentAndADT(t *testing.T) {
 
 	// 5. ADT Transfer preserves encounter_id + Discharge Lounge + UV-C 45-min terminal lock
 	// Transfer TB-RO patient from Isolasi to TB-RO Cohort -> ISO enters DECONTAMINATING_UVC!
-	xferTBRO, err := bedSvc.TransferBed(ctx, fac.FacilityID, actorID, encTBRO, bedCohort1.BedID, nil)
+	xferTBRO, err := bedSvc.TransferBed(ctx, fac.FacilityID, actorID, encTBRO, bedCohort1.BedID, uuid.Nil)
 	require.NoError(t, err)
 	require.Equal(t, encTBRO, xferTBRO.EncounterID)
 	require.Equal(t, bedCohort1.BedID, xferTBRO.BedID)
@@ -276,4 +286,114 @@ func TestBedsLivePG18KRISCohortUVCHVACConsentAndADT(t *testing.T) {
 	require.Equal(t, 1, dash.TotalStandardRooms)
 	require.Equal(t, 0, dash.CompliantStandardRooms)
 	require.Equal(t, 2, dash.TotalExemptRooms)
+
+	// 7. Regression for C1: Persisted dual-approval Surge Override + actor/role/cohort verification
+	readyM1, err := bedSvc.CompleteCleaningOrDecontamination(ctx, fac.FacilityID, actorID, bedMawar1.BedID)
+	require.NoError(t, err)
+	require.Equal(t, "AVAILABLE", readyM1.Status)
+
+	childApprovalReq, err := bedSvc.RequestSurgeApproval(ctx, fac.FacilityID, actorID, beds.SurgeApprovalRequest{
+		RoomID:          roomKRIS.RoomID,
+		PatientID:       childMale,
+		DiagnosisCohort: "PNEUMONIA_PARU",
+		Reason:          "Lonjakan pasien paru IGD memadati bangsal dewasa",
+	})
+	require.NoError(t, err)
+
+	// Self-approval by requester rejected
+	_, selfErr := bedSvc.ApproveSurgeApproval(ctx, &iam.Principal{ActorID: actorID, ActiveFacilityID: fac.FacilityID, Roles: []string{"KOMITE_PPI"}}, childApprovalReq.ApprovalID)
+	require.ErrorIs(t, selfErr, beds.ErrInvalidSurgeOverride)
+
+	// Single KOMITE_PPI approval is insufficient until KABID_YANMED countersigns
+	ppiID := uuid.Must(uuid.NewV7())
+	_, err = bedSvc.ApproveSurgeApproval(ctx, &iam.Principal{ActorID: ppiID, ActiveFacilityID: fac.FacilityID, Roles: []string{"KOMITE_PPI"}}, childApprovalReq.ApprovalID)
+	require.NoError(t, err)
+
+	_, oneSigErr := bedSvc.AllocateBedForAdmission(ctx, fac.FacilityID, actorID, beds.AllocateBedRequest{
+		PatientID:       childMale,
+		EncounterID:     encChild,
+		BedID:           bedMawar1.BedID,
+		SurgeApprovalID: childApprovalReq.ApprovalID,
+	})
+	require.ErrorIs(t, oneSigErr, beds.ErrInvalidSurgeOverride)
+
+	// Same PPI actor trying to countersign as Yanmed rejected
+	_, sameActorErr := bedSvc.ApproveSurgeApproval(ctx, &iam.Principal{ActorID: ppiID, ActiveFacilityID: fac.FacilityID, Roles: []string{"KABID_YANMED"}}, childApprovalReq.ApprovalID)
+	require.ErrorIs(t, sameActorErr, beds.ErrInvalidSurgeOverride)
+
+	// Independent KABID_YANMED countersign completes dual approval -> compatible PNEUMONIA_PARU override succeeds!
+	yanmedID := uuid.Must(uuid.NewV7())
+	_, err = bedSvc.ApproveSurgeApproval(ctx, &iam.Principal{ActorID: yanmedID, ActiveFacilityID: fac.FacilityID, Roles: []string{"KABID_YANMED"}}, childApprovalReq.ApprovalID)
+	require.NoError(t, err)
+
+	surgeAlloc, err := bedSvc.AllocateBedForAdmission(ctx, fac.FacilityID, actorID, beds.AllocateBedRequest{
+		PatientID:       childMale,
+		EncounterID:     encChild,
+		BedID:           bedMawar1.BedID,
+		SurgeApprovalID: childApprovalReq.ApprovalID,
+	})
+	require.NoError(t, err)
+	require.Equal(t, bedMawar1.BedID, surgeAlloc.BedID)
+
+	// 8. Regression for I4: sex='U' first occupant locks multi-bed room against L/P mixing
+	roomMultiU, err := bedSvc.CreateRoom(ctx, fac.FacilityID, actorID, beds.CreateRoomRequest{
+		WardCode:     "IGD-OBS",
+		RoomCode:     "OBS-" + suf,
+		MaxBeds:      2,
+		CohortPolicy: "GENERAL",
+	})
+	require.NoError(t, err)
+	bedU1, err := bedSvc.CreateBed(ctx, fac.FacilityID, actorID, beds.CreateBedRequest{RoomID: roomMultiU.RoomID, BedCode: "U1-" + suf})
+	require.NoError(t, err)
+	bedU2, err := bedSvc.CreateBed(ctx, fac.FacilityID, actorID, beds.CreateBedRequest{RoomID: roomMultiU.RoomID, BedCode: "U2-" + suf})
+	require.NoError(t, err)
+
+	patU, encU, _, _ := seedPat("Mr. X", "U", time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), false)
+	_, err = consentSvc.RecordSignedConsent(ctx, fac.FacilityID, actorID, beds.SignedConsentRequest{
+		PatientID: patU, EncounterID: encU, SignerName: "Saksi IGD", SignerRelation: "KELUARGA",
+		SignaturePayload: "sig-u", PDPClauseAccepted: true, SATUSEHATClauseAccept: true,
+	})
+	require.NoError(t, err)
+	_, err = bedSvc.AllocateBedForAdmission(ctx, fac.FacilityID, actorID, beds.AllocateBedRequest{PatientID: patU, EncounterID: encU, BedID: bedU1.BedID})
+	require.NoError(t, err)
+
+	patL2, encL2, _, _ := seedPat("Tn. L2", "L", time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), false)
+	_, err = consentSvc.RecordSignedConsent(ctx, fac.FacilityID, actorID, beds.SignedConsentRequest{
+		PatientID: patL2, EncounterID: encL2, SignerName: "Tn. L2", SignerRelation: "SELF",
+		SignaturePayload: "sig-l2", PDPClauseAccepted: true, SATUSEHATClauseAccept: true,
+	})
+	require.NoError(t, err)
+	_, errMixU := bedSvc.AllocateBedForAdmission(ctx, fac.FacilityID, actorID, beds.AllocateBedRequest{PatientID: patL2, EncounterID: encL2, BedID: bedU2.BedID})
+	require.ErrorIs(t, errMixU, beds.ErrCohortViolation)
+
+	// 9. Regression for I4: HVAC outage on occupied/UV-C bed allows release & preserves UV-C timer lock
+	_, err = bedSvc.ReportHVACPressureTelemetry(ctx, fac.FacilityID, actorID, roomIso.RoomID, -8.0, 0)
+	require.NoError(t, err)
+	_, err = bedSvc.CompleteCleaningOrDecontamination(ctx, fac.FacilityID, actorID, bedIso.BedID)
+	require.NoError(t, err)
+	patTBRO2, encTBRO2, _, _ := seedPat("Tn. TB-RO HVAC", "L", time.Date(1982, 2, 1, 0, 0, 0, 0, time.UTC), true)
+	_, err = consentSvc.RecordDelayedEmergencyConsent(ctx, fac.FacilityID, actorID, beds.DelayedConsentRequest{
+		PatientID: patTBRO2, EncounterID: encTBRO2, ESILevel: 1,
+	})
+	require.NoError(t, err)
+	_, err = bedSvc.AllocateBedForAdmission(ctx, fac.FacilityID, actorID, beds.AllocateBedRequest{
+		PatientID: patTBRO2, EncounterID: encTBRO2, BedID: bedIso.BedID,
+	})
+	require.NoError(t, err)
+
+	// HVAC trips while bed is OCCUPIED -> OUT_OF_SERVICE_HVAC, yet MoveToDischargeLounge still succeeds (not stranded)
+	hvacOcc, err := bedSvc.ReportHVACPressureTelemetry(ctx, fac.FacilityID, actorID, roomIso.RoomID, -1.0, 90)
+	require.NoError(t, err)
+	require.Equal(t, []uuid.UUID{bedIso.BedID}, hvacOcc.RelocationRequired)
+
+	dlHVAC, err := bedSvc.MoveToDischargeLounge(ctx, fac.FacilityID, actorID, bedIso.BedID)
+	require.NoError(t, err)
+	require.Equal(t, "OUT_OF_SERVICE_HVAC", dlHVAC.Status)
+	require.NotNil(t, dlHVAC.DecontaminationUntil)
+
+	// Recover pressure right away: early /ready STILL rejects with ErrDecontaminationActive because UV-C timer is preserved!
+	_, err = bedSvc.ReportHVACPressureTelemetry(ctx, fac.FacilityID, actorID, roomIso.RoomID, -8.0, 0)
+	require.NoError(t, err)
+	_, errEarlyAfterHVAC := bedSvc.CompleteCleaningOrDecontamination(ctx, fac.FacilityID, actorID, bedIso.BedID)
+	require.ErrorIs(t, errEarlyAfterHVAC, beds.ErrDecontaminationActive)
 }

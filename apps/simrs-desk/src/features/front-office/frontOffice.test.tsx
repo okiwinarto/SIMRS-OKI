@@ -4,6 +4,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../App';
+import {
+  bindTabPatientContext,
+  readTabPatientContext,
+} from '../../context/patientContextStore';
 import { ThemeProvider } from '../../theme/ThemeProvider';
 import {
   formatDisplayNoRM,
@@ -11,7 +15,11 @@ import {
   normalizeNoRM,
   validateNoRM,
 } from './damm';
-import { FrontOfficeConflictError, type FrontOfficeApi } from './frontOfficeApi';
+import {
+  createFrontOfficeApi,
+  FrontOfficeConflictError,
+  type FrontOfficeApi,
+} from './frontOfficeApi';
 import {
   DEFAULT_BED_INVENTORY,
   DEFAULT_KRIS_DASHBOARD,
@@ -70,9 +78,9 @@ function createMockApi(overrides: Partial<FrontOfficeApi> = {}): FrontOfficeApi 
       waiting_zone: 'PAGODA_AIRBORNE_ZONE',
       airborne_precaution: true,
       has_prescription: req.has_prescription,
-      last_task_id: 3,
+      last_task_id: 1,
       last_task_at: '2027-02-15T08:05:00+07:00',
-      status: 'ACTIVE',
+      status: 'BOOKED',
       outbox_event_id: '01950000-0000-7000-8000-000000007003',
       screening: {
         airborne_precaution: true,
@@ -82,15 +90,35 @@ function createMockApi(overrides: Partial<FrontOfficeApi> = {}): FrontOfficeApi 
         instruction: 'Suspek Airborne/TB',
       },
     })),
-    recordAntrolTask: vi.fn(async (kode, taskId, ts) => ({
+    recordAntrolTask: vi.fn<FrontOfficeApi['recordAntrolTask']>(async (kode, taskId, ts) => ({
       booking_id: '01950000-0000-7000-8000-000000007001',
       kode_booking: kode,
       task_id: taskId,
       occurred_at: ts,
-      status: taskId === 5 ? 'COMPLETED_NO_RX' : 'ACTIVE',
+      status: taskId === 5 ? 'COMPLETED' : 'IN_SERVICE',
       outbox_event_id: '01950000-0000-7000-8000-000000007004',
     })),
     getKrisDashboard: vi.fn(async () => DEFAULT_KRIS_DASHBOARD),
+    requestSurgeApproval: vi.fn<FrontOfficeApi['requestSurgeApproval']>(async (req) => ({
+      approval_id: '01950000-0000-7000-8000-000000009901',
+      facility_id: SAMPLE_PATIENT.facility_id,
+      room_id: req.room_id,
+      patient_id: req.patient_id,
+      diagnosis_cohort: req.diagnosis_cohort,
+      requested_by: '01950000-0000-7000-8000-000000003001',
+      expires_at: '2027-02-15T12:00:00Z',
+    })),
+    approveSurgeApproval: vi.fn<FrontOfficeApi['approveSurgeApproval']>(async (approvalId) => ({
+      approval_id: approvalId,
+      facility_id: SAMPLE_PATIENT.facility_id,
+      room_id: '01950000-0000-7000-8000-000000004001',
+      patient_id: SAMPLE_PATIENT.patient_id,
+      diagnosis_cohort: 'PNEUMONIA_PARU',
+      requested_by: '01950000-0000-7000-8000-000000003001',
+      ppi_approver_id: '01950000-0000-7000-8000-000000003002',
+      kabid_yanmed_approver_id: '01950000-0000-7000-8000-000000003003',
+      expires_at: '2027-02-15T12:00:00Z',
+    })),
     allocateBed: vi.fn(async (req) => ({
       bed_id: req.bed_id,
       room_id: '01950000-0000-7000-8000-000000004003',
@@ -267,21 +295,26 @@ describe('Antrol Omnichannel Task 1–7, Bed KRIS, Cohort Lock & Consent Gate', 
     await user.click(screen.getByRole('button', { name: /Terbitkan Kode Booking/i }));
     const bookingBadges = await screen.findAllByText(/SDW-20270215-ABCD/i);
     expect(bookingBadges.length).toBeGreaterThan(0);
+    expect(api.checkinAntrol).toHaveBeenCalledWith(
+      expect.objectContaining({ encounter_class: 'RJ' })
+    );
 
     const tsInput = screen.getByLabelText(/Stempel Waktu Task Berikutnya/i);
     await user.clear(tsInput);
     await user.type(tsInput, '2027-02-15T07:50:00+07:00');
-    await user.click(screen.getByRole('button', { name: /Catat Task 4/i }));
+    await user.click(screen.getByRole('button', { name: /Catat Task 2/i }));
     expect(screen.getByRole('alert')).toHaveTextContent(/tidak boleh mundur/i);
 
-    await user.clear(tsInput);
-    await user.type(tsInput, '2027-02-15T08:15:00+07:00');
-    await user.click(screen.getByRole('button', { name: /Catat Task 4/i }));
-    expect(await screen.findByRole('button', { name: /Catat Task 5/i })).toBeInTheDocument();
-
-    await user.clear(tsInput);
-    await user.type(tsInput, '2027-02-15T08:30:00+07:00');
-    await user.click(screen.getByRole('button', { name: /Catat Task 5/i }));
+    for (const [step, ts] of [
+      [2, '2027-02-15T08:10:00+07:00'],
+      [3, '2027-02-15T08:15:00+07:00'],
+      [4, '2027-02-15T08:20:00+07:00'],
+      [5, '2027-02-15T08:30:00+07:00'],
+    ] as const) {
+      await user.clear(tsInput);
+      await user.type(tsInput, ts);
+      await user.click(screen.getByRole('button', { name: new RegExp(`Catat Task ${step}`, 'i') }));
+    }
 
     expect(await screen.findByText(/Kunjungan selesai di Task 5 tanpa resep/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Catat Task 6/i })).not.toBeInTheDocument();
@@ -359,15 +392,119 @@ describe('Antrol Omnichannel Task 1–7, Bed KRIS, Cohort Lock & Consent Gate', 
     expect(fullText).not.toMatch(FORBIDDEN_AI_SLOP_REGEX);
   });
 
+  it('forbids spoofing X-Context-Patient-Id in frontOfficeApi and clears synthetic context when App binds Front-Office patient', async () => {
+    const patientA = '01950000-0000-7000-8000-000000000aa1';
+    const patientB = '01950000-0000-7000-8000-000000000bb2';
+    bindTabPatientContext({
+      patientId: patientA,
+      encounterId: '01950000-0000-7000-8000-000000000ee1',
+      noRm: '00-45-19-83',
+      fullName: 'Pasien A',
+      birthDate: '1980-01-01',
+      ageLabel: '46 Thn',
+      payerLabel: 'JKN',
+      roomLabel: 'Poli Paru',
+      allergies: [],
+      isTbRoAirborne: false,
+      fallRiskHigh: false,
+      isDnr: false,
+      contextNonce: 'tab-a-nonce',
+    });
+
+    let sentContextHeader: string | null = null;
+    const mockFetch: typeof fetch = vi.fn(async (_url, init) => {
+      sentContextHeader = new Headers(init?.headers).get('X-Context-Patient-Id');
+      return new Response(
+        JSON.stringify({
+          type: 'https://simrs.sidawangi.local/errors/context-mismatch',
+          title: 'Patient Context Mismatch',
+          status: 409,
+          detail: 'Mismatch terdeteksi',
+        }),
+        { status: 409, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const realApi = createFrontOfficeApi(mockFetch);
+    await expect(
+      realApi.allocateBed({
+        patient_id: patientB,
+        encounter_id: '01950000-0000-7000-8000-000000000ee2',
+        bed_id: '01950000-0000-7000-8000-000000005001',
+      })
+    ).rejects.toThrow(/Mismatch/i);
+    expect(sentContextHeader).toBe(patientA);
+  });
+
+  it('forwards surge_approval_id on allocate and transfer rather than client approver UUIDs', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    const approvalUUID = '01950000-0000-7000-8000-000000009901';
+
+    render(
+      <ThemeProvider>
+        <FrontOfficeWorkspace
+          api={api}
+          initialTab="beds"
+          initialPatient={SAMPLE_PATIENT}
+          initialDashboard={DEFAULT_KRIS_DASHBOARD}
+          initialBeds={DEFAULT_BED_INVENTORY}
+        />
+      </ThemeProvider>
+    );
+
+    await user.click(screen.getByLabelText(/Gunakan ID Persetujuan Ganda Surge Override/i));
+    await user.type(screen.getByLabelText(/UUID Persetujuan Surge Terverifikasi/i), approvalUUID);
+    await user.click(screen.getByRole('button', { name: /Alokasikan Bed Terpilih/i }));
+    await user.click(screen.getByRole('button', { name: /Transfer Bed/i }));
+
+    expect(api.allocateBed).toHaveBeenCalledWith(
+      expect.objectContaining({ surge_approval_id: approvalUUID })
+    );
+    expect(api.transferBed).toHaveBeenCalledWith(
+      expect.objectContaining({ surge_approval_id: approvalUUID })
+    );
+  });
+
   it('keeps RME Klinis default workspace in App and verifies Night-Shift #0F172A tokens', async () => {
     const user = userEvent.setup();
-    render(<App />);
+    const matchFetch: typeof fetch = vi.fn(async (url) => {
+      if (String(url).includes('/patients/quick-mr-x')) {
+        return new Response(
+          JSON.stringify({
+            ...SAMPLE_PATIENT,
+            patient_id: '01950000-0000-7000-8000-000000000999',
+            full_name: 'Mr. X Darurat',
+            is_mr_x: true,
+            is_unknown_identity: true,
+            airborne_precaution: false,
+            tb_ro_active: false,
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 200 });
+    });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = matchFetch;
+    try {
+      render(<App />);
 
-    expect(screen.getByRole('button', { name: /Pencarian Cepat/i })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Front-Office, Antrol & KRIS/i }));
-    expect(
-      screen.getByRole('heading', { name: /EMPI Check-Digit Damm/i })
-    ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Pencarian Cepat/i })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Front-Office, Antrol & KRIS/i }));
+      await user.click(screen.getByRole('button', { name: /Registrasi Cepat Mr\. X/i }));
+      await user.type(screen.getByLabelText(/Ciri Khusus Fisik/i), 'Jaket abu');
+      await user.click(screen.getByRole('button', { name: /Terbitkan No\. RM Darurat/i }));
+
+      await waitFor(() => {
+        const ctx = readTabPatientContext();
+        expect(ctx?.patientId).toBe('01950000-0000-7000-8000-000000000999');
+        expect(ctx?.encounterId).toBe('front-office-pending');
+        expect(ctx?.roomLabel).toBe('Front-Office');
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
 
     const tokensCss = fs.readFileSync(
       path.resolve(process.cwd(), '../../packages/design-tokens/tokens.css'),

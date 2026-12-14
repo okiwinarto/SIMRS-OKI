@@ -30,6 +30,11 @@ const BED_STATUS_STYLE: Record<
     badgeClass:
       'border-[var(--sev-safe-border)] bg-[var(--sev-safe-bg)] text-[var(--sev-safe-fg)]',
   },
+  RESERVED: {
+    label: 'Dipesan',
+    badgeClass:
+      'border-[var(--sev-warning-border)] bg-[var(--sev-warning-bg)] text-[var(--sev-warning-fg)]',
+  },
   OCCUPIED: {
     label: 'Terisi',
     badgeClass:
@@ -80,12 +85,13 @@ export function BedKrisAllocationBoard({
     '01950000-0000-7000-8000-000000000201'
   );
 
-  // Surge override optional fields
+  // Persisted Surge approval reference (signed server-side by KOMITE_PPI & KABID_YANMED)
   const [useSurgeOverride, setUseSurgeOverride] = useState(false);
-  const [surgeDiagnosis, setSurgeDiagnosis] = useState('');
-  const [ppiApproverId, setPpiApproverId] = useState('');
-  const [yanmedApproverId, setYanmedApproverId] = useState('');
-  const [surgeReason, setSurgeReason] = useState('');
+  const [surgeApprovalId, setSurgeApprovalId] = useState('');
+
+  const showDevSimulationTools =
+    import.meta.env.MODE !== 'production' &&
+    import.meta.env.VITE_SIMRS_ENV !== 'production';
 
   // General Consent PDF/A-3 (FR-012) state
   const [consentMode, setConsentMode] = useState<ConsentMode>('SIGNED_DIGITAL');
@@ -192,15 +198,7 @@ export function BedKrisAllocationBoard({
         encounter_id: encounterId,
         bed_id: selectedBed.bed_id,
         consent_id: consentRecord?.consent_id,
-        surge_override: useSurgeOverride
-          ? {
-              diagnosis_cohort: surgeDiagnosis.trim(),
-              requested_by: activePatient.patient_id,
-              ppi_approver_id: ppiApproverId.trim(),
-              kabid_yanmed_approver_id: yanmedApproverId.trim(),
-              reason: surgeReason.trim(),
-            }
-          : undefined,
+        surge_approval_id: useSurgeOverride ? surgeApprovalId.trim() || undefined : undefined,
       });
       setBeds((prev) =>
         prev.map((b) => (b.bed_id === allocated.bed_id ? { ...b, status: 'OCCUPIED' } : b))
@@ -233,6 +231,7 @@ export function BedKrisAllocationBoard({
       const moved = await api.transferBed({
         encounter_id: activeTransferEncounterId,
         target_bed_id: selectedBed.bed_id,
+        surge_approval_id: useSurgeOverride ? surgeApprovalId.trim() || undefined : undefined,
       });
       setBeds((prev) =>
         prev.map((b) => (b.bed_id === moved.bed_id ? { ...b, status: 'OCCUPIED' } : b))
@@ -338,7 +337,7 @@ export function BedKrisAllocationBoard({
             type="button"
             disabled={busy}
             onClick={() => void handleRefreshDashboard()}
-            className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+            className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
           >
             Muat Ulang Dashboard KRIS
           </button>
@@ -368,7 +367,7 @@ export function BedKrisAllocationBoard({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
+          <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] text-[var(--text-secondary)]">
                 <th className="px-2.5 py-2 font-semibold">Bangsal / Kamar</th>
@@ -433,7 +432,7 @@ export function BedKrisAllocationBoard({
                 type="button"
                 disabled={busy || !selectedBed || !activePatient}
                 onClick={() => void handleAllocateBed()}
-                className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1 text-xs font-bold text-[var(--text-on-accent)] disabled:opacity-50"
+                className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-1 text-xs font-bold text-[var(--text-on-accent)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
               >
                 Alokasikan Bed Terpilih
               </button>
@@ -441,7 +440,7 @@ export function BedKrisAllocationBoard({
                 type="button"
                 disabled={busy || !selectedBed}
                 onClick={() => void handleTransferBed()}
-                className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] disabled:opacity-50"
+                className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
               >
                 Transfer Bed
               </button>
@@ -449,7 +448,7 @@ export function BedKrisAllocationBoard({
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
+            <table className="w-full border-collapse text-left text-sm">
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] text-[var(--text-secondary)]">
                   <th className="px-2 py-1.5 font-semibold">Pilih</th>
@@ -510,7 +509,7 @@ export function BedKrisAllocationBoard({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleMoveDischargeLounge(bed.bed_id)}
-                            className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2 py-0.5 font-semibold text-[var(--text-primary)]"
+                            className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2 py-0.5 font-semibold text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                           >
                             Discharge Lounge
                           </button>
@@ -520,17 +519,17 @@ export function BedKrisAllocationBoard({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleMarkReady(bed)}
-                            className="rounded border border-[var(--sev-safe-border)] bg-[var(--sev-safe-bg)] px-2 py-0.5 font-semibold text-[var(--sev-safe-fg)]"
+                            className="rounded border border-[var(--sev-safe-border)] bg-[var(--sev-safe-bg)] px-2 py-0.5 font-semibold text-[var(--sev-safe-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                           >
                             Tandai Siap
                           </button>
                         ) : null}
-                        {bed.is_neg_pressure_iso ? (
+                        {showDevSimulationTools && bed.is_neg_pressure_iso ? (
                           <button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleSimulateHvacBreach(bed.room_id)}
-                            className="rounded border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-2 py-0.5 font-semibold text-[var(--sev-critical-fg)]"
+                            className="rounded border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-2 py-0.5 font-semibold text-[var(--sev-critical-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                           >
                             Simulasi Alarm HVAC
                           </button>
@@ -549,42 +548,22 @@ export function BedKrisAllocationBoard({
                 type="checkbox"
                 checked={useSurgeOverride}
                 onChange={(e) => setUseSurgeOverride(e.target.checked)}
+                className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
               />
-              Aktifkan Surge Override Kohort Sejenis (Wajib Persetujuan Ganda Komite PPI &amp; Kabid Yanmed)
+              Gunakan ID Persetujuan Ganda Surge Override (Disetujui Komite PPI &amp; Kabid Yanmed)
             </label>
             {useSurgeOverride ? (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div>
+                <label htmlFor="surge-approval-id-input" className="block text-xs font-semibold text-[var(--text-secondary)]">
+                  UUID Persetujuan Surge Terverifikasi
+                </label>
                 <input
+                  id="surge-approval-id-input"
                   type="text"
-                  aria-label="Diagnosis Kohort Sejenis"
-                  value={surgeDiagnosis}
-                  onChange={(e) => setSurgeDiagnosis(e.target.value)}
-                  placeholder="Diagnosis kohort (mis. TB_RO_BPaLM)"
-                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  type="text"
-                  aria-label="Alasan Medis Surge Override"
-                  value={surgeReason}
-                  onChange={(e) => setSurgeReason(e.target.value)}
-                  placeholder="Alasan klinis lonjakan IGD"
-                  className="rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  type="text"
-                  aria-label="ID Approver Komite PPI"
-                  value={ppiApproverId}
-                  onChange={(e) => setPpiApproverId(e.target.value)}
-                  placeholder="UUID Approver Komite PPI"
-                  className="clinical-num rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs"
-                />
-                <input
-                  type="text"
-                  aria-label="ID Approver Kabid Yanmed"
-                  value={yanmedApproverId}
-                  onChange={(e) => setYanmedApproverId(e.target.value)}
-                  placeholder="UUID Approver Kabid Yanmed"
-                  className="clinical-num rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs"
+                  value={surgeApprovalId}
+                  onChange={(e) => setSurgeApprovalId(e.target.value)}
+                  placeholder="UUID persetujuan ganda dari server"
+                  className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 />
               </div>
             ) : null}
@@ -603,7 +582,7 @@ export function BedKrisAllocationBoard({
                   setEncounterId(e.target.value);
                   setActiveTransferEncounterId(e.target.value);
                 }}
-                className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs"
+                className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
               />
             </div>
           </div>
@@ -757,7 +736,7 @@ export function BedKrisAllocationBoard({
             <button
               type="submit"
               disabled={busy || !activePatient}
-              className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
             >
               Simpan General Consent PDF/A-3
             </button>

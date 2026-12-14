@@ -1,4 +1,8 @@
 -- 000003_empi_antrol_beds_kris.down.sql
+DROP TRIGGER IF EXISTS trg_no_truncate_general_consents ON core.general_consents;
+DROP TRIGGER IF EXISTS trg_immutable_general_consents ON core.general_consents;
+DROP TRIGGER IF EXISTS trg_no_truncate_clinical_encounters ON clinical.encounters;
+DROP TRIGGER IF EXISTS trg_immutable_clinical_encounters ON clinical.encounters;
 DROP TRIGGER IF EXISTS trg_no_truncate_bed_surge_overrides ON audit.bed_surge_overrides;
 DROP TRIGGER IF EXISTS trg_immutable_bed_surge_overrides ON audit.bed_surge_overrides;
 DROP TRIGGER IF EXISTS trg_no_truncate_antrol_task_events ON core.antrol_task_events;
@@ -7,6 +11,7 @@ DROP TRIGGER IF EXISTS trg_no_truncate_empi_lineage ON audit.empi_lineage;
 DROP TRIGGER IF EXISTS trg_immutable_empi_lineage ON audit.empi_lineage;
 
 DROP TABLE IF EXISTS core.general_consents CASCADE;
+DROP TABLE IF EXISTS core.bed_surge_approvals CASCADE;
 DROP TABLE IF EXISTS audit.bed_surge_overrides CASCADE;
 DROP TABLE IF EXISTS core.locations_beds CASCADE;
 DROP TABLE IF EXISTS core.bed_rooms CASCADE;
@@ -17,6 +22,8 @@ DROP TABLE IF EXISTS clinical.encounters CASCADE;
 DROP TABLE IF EXISTS audit.empi_lineage CASCADE;
 DROP TABLE IF EXISTS core.empi_review_queue CASCADE;
 
+DROP FUNCTION IF EXISTS core.prevent_general_consent_mutation();
+DROP FUNCTION IF EXISTS clinical.prevent_encounter_immutable_mutation();
 DROP FUNCTION IF EXISTS audit.prevent_p04_audit_mutation();
 
 DROP INDEX IF EXISTS core.idx_patients_bpjs_active_uniq;

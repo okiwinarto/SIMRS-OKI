@@ -100,7 +100,7 @@ export function EmpiSearchAndRegistration({
   const [nikInput, setNikInput] = useState('');
   const [fullName, setFullName] = useState('');
   const [birthDate, setBirthDate] = useState('1980-05-12');
-  const [sex, setSex] = useState<'L' | 'P' | 'TIDAK_DIKETAHUI'>('L');
+  const [sex, setSex] = useState<'L' | 'P' | 'U'>('L');
   const [motherName, setMotherName] = useState('');
   const [phoneLast4, setPhoneLast4] = useState('');
   const [allergyText, setAllergyText] = useState('');
@@ -110,7 +110,7 @@ export function EmpiSearchAndRegistration({
   const [confirmDistinctOverride, setConfirmDistinctOverride] = useState(false);
 
   // Express IGD Mr. X fields (<= 3 required: estimated_sex & distinguishing_marks)
-  const [mrxSex, setMrxSex] = useState<'L' | 'P' | 'TIDAK_DIKETAHUI'>('L');
+  const [mrxSex, setMrxSex] = useState<'L' | 'P' | 'U'>('L');
   const [mrxMarks, setMrxMarks] = useState('');
   const [mrxApproxYear, setMrxApproxYear] = useState('');
 
@@ -402,12 +402,12 @@ export function EmpiSearchAndRegistration({
                   <select
                     id="empi-sex-select"
                     value={sex}
-                    onChange={(e) => setSex(e.target.value as 'L' | 'P' | 'TIDAK_DIKETAHUI')}
+                    onChange={(e) => setSex(e.target.value as 'L' | 'P' | 'U')}
                     className="mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-2 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                   >
                     <option value="L">Laki-laki (L)</option>
                     <option value="P">Perempuan (P)</option>
-                    <option value="TIDAK_DIKETAHUI">Tidak Diketahui</option>
+                    <option value="U">Tidak Diketahui (U)</option>
                   </select>
                 </div>
               </div>
@@ -515,12 +515,12 @@ export function EmpiSearchAndRegistration({
                 <select
                   id="mrx-sex-select"
                   value={mrxSex}
-                  onChange={(e) => setMrxSex(e.target.value as 'L' | 'P' | 'TIDAK_DIKETAHUI')}
-                  className="mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  onChange={(e) => setMrxSex(e.target.value as 'L' | 'P' | 'U')}
+                  className="mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 >
                   <option value="L">Laki-laki (L)</option>
                   <option value="P">Perempuan (P)</option>
-                  <option value="TIDAK_DIKETAHUI">Tidak Diketahui</option>
+                  <option value="U">Tidak Diketahui (U)</option>
                 </select>
               </div>
               <div>
@@ -535,7 +535,7 @@ export function EmpiSearchAndRegistration({
                   value={mrxApproxYear}
                   onChange={(e) => setMrxApproxYear(e.target.value)}
                   placeholder="Contoh: 1975"
-                  className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -549,14 +549,14 @@ export function EmpiSearchAndRegistration({
                   value={mrxMarks}
                   onChange={(e) => setMrxMarks(e.target.value)}
                   placeholder="Contoh: Tato jangkar lengan kanan, kemeja biru tua"
-                  className="mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)]"
+                  className="mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 />
               </div>
             </div>
             <button
               type="submit"
               disabled={busy}
-              className="rounded border border-[var(--sev-urgent-border)] bg-[var(--sev-urgent-bg)] px-3 py-2 text-xs font-bold text-[var(--sev-urgent-fg)] hover:opacity-90 disabled:opacity-50"
+              className="rounded border border-[var(--sev-urgent-border)] bg-[var(--sev-urgent-bg)] px-3 py-2 text-xs font-bold text-[var(--sev-urgent-fg)] hover:opacity-90 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
             >
               Terbitkan No. RM Darurat (Mr. X)
             </button>
@@ -578,13 +578,14 @@ export function EmpiSearchAndRegistration({
                     type="checkbox"
                     checked={confirmDistinctOverride}
                     onChange={(e) => setConfirmDistinctOverride(e.target.checked)}
+                    className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                   />
                   Konfirmasi Pasien Berbeda (Override Skor Tinggi)
                 </label>
               ) : null}
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
+              <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] text-[var(--text-secondary)]">
                     <th className="px-2 py-1.5 font-semibold">No. RM</th>
@@ -618,7 +619,7 @@ export function EmpiSearchAndRegistration({
                         <button
                           type="button"
                           onClick={() => handleSelectCandidate(cand)}
-                          className="rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent-primary)]"
+                          className="rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                         >
                           Gunakan Profil Ini
                         </button>
@@ -763,7 +764,7 @@ export function EmpiSearchAndRegistration({
               type="button"
               disabled={!activePatient || busy}
               onClick={() => void handlePrintWristband()}
-              className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+              className="rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
             >
               Cetak ZPL Server
             </button>

@@ -169,12 +169,15 @@ func TestFrontOfficeE2ELivePG18ValkeyAndTypesenseHTTPFlows(t *testing.T) {
 	frontOfficeTok := signToken(uuid.Must(uuid.NewV7()), []string{"FRONT_OFFICE"})
 	stewardTok := signToken(uuid.Must(uuid.NewV7()), []string{"EMPI_STEWARD"})
 	coderTok := signToken(uuid.Must(uuid.NewV7()), []string{"READ_ONLY_CLAIM_EVIDENCE"})
+	ppiTok := signToken(uuid.Must(uuid.NewV7()), []string{"KOMITE_PPI"})
+	yanmedTok := signToken(uuid.Must(uuid.NewV7()), []string{"KABID_YANMED"})
+	nurseTok := signToken(uuid.Must(uuid.NewV7()), []string{"PERAWAT"})
 
 	// 1. Unauthenticated -> 401 & cross-facility BOLA -> 403
 	require.Equal(t, http.StatusUnauthorized, doJSON(http.MethodGet, "/api/v1/beds/kris-dashboard", "", fac.FacilityID, uuid.Nil, "", nil).Code)
 	require.Equal(t, http.StatusForbidden, doJSON(http.MethodGet, "/api/v1/beds/kris-dashboard", frontOfficeTok, otherFac.FacilityID, uuid.Nil, "", nil).Code)
 
-	// 2. READ_ONLY_CLAIM_EVIDENCE can read KRIS dashboard (200) but cannot mutate EMPI/Beds (403)
+	// 2. READ_ONLY_CLAIM_EVIDENCE can read KRIS dashboard (200) but cannot mutate or request wristband ZPL (403, I7)
 	require.Equal(t, http.StatusOK, doJSON(http.MethodGet, "/api/v1/beds/kris-dashboard", coderTok, fac.FacilityID, uuid.Nil, "", nil).Code)
 	require.Equal(t, http.StatusForbidden, doJSON(http.MethodPost, "/api/v1/patients", coderTok, fac.FacilityID, uuid.Nil, "", map[string]any{
 		"passport_or_kitas": "PASS-CODER",
@@ -228,11 +231,33 @@ func TestFrontOfficeE2ELivePG18ValkeyAndTypesenseHTTPFlows(t *testing.T) {
 		"reason":            "Konfirmasi ulang menunjukkan pasien berbeda",
 	}).Code)
 
-	// ZPL wristband respects X-Context-Patient-Id 409 mismatch guard!
+	// Duplicate NIK -> 409 Problem Details must carry non-NIK candidate violations (Minor 5)
+	recDup := doJSON(http.MethodPost, "/api/v1/patients", frontOfficeTok, fac.FacilityID, uuid.Nil, uuid.Must(uuid.NewV7()).String(), map[string]any{
+		"nik":        nikDigits,
+		"full_name":  "Tn. HTTP Integrasi " + suf,
+		"birth_date": "1986-04-20",
+		"sex":        "L",
+	})
+	require.Equal(t, http.StatusConflict, recDup.Code)
+	require.Contains(t, recDup.Body.String(), "candidate_patient_id")
+	require.NotContains(t, recDup.Body.String(), nikDigits)
+
+	// ZPL wristband respects X-Context-Patient-Id 409 mismatch guard AND denies READ_ONLY_CLAIM_EVIDENCE (403)!
+	require.Equal(t, http.StatusForbidden, doJSON(http.MethodPost, "/api/v1/patients/"+pat.PatientID.String()+"/wristband-zpl", coderTok, fac.FacilityID, pat.PatientID, "", nil).Code)
 	require.Equal(t, http.StatusConflict, doJSON(http.MethodPost, "/api/v1/patients/"+pat.PatientID.String()+"/wristband-zpl", frontOfficeTok, fac.FacilityID, mrx.PatientID, "", nil).Code)
 	require.Equal(t, http.StatusOK, doJSON(http.MethodPost, "/api/v1/patients/"+pat.PatientID.String()+"/wristband-zpl", frontOfficeTok, fac.FacilityID, pat.PatientID, "", nil).Code)
 
-	// 4. Create Schedule + Omnichannel Check-in (no prescription) + Antrol Task 1..5
+	// 4. Create Schedule + Omnichannel Check-in (no prescription) + Antrol Task 1..5 + mandatory X-Context-Patient-Id
+	// Missing X-Context-Patient-Id on check-in fails closed with 409 (I1)
+	require.Equal(t, http.StatusConflict, doJSON(http.MethodPost, "/api/v1/encounters/checkin", frontOfficeTok, fac.FacilityID, uuid.Nil, uuid.Must(uuid.NewV7()).String(), map[string]any{
+		"slot_id":          uuid.Must(uuid.NewV7()),
+		"patient_id":       pat.PatientID,
+		"encounter_class":  "RI",
+		"channel":          "APM_KIOSK",
+		"has_prescription": false,
+		"biometric_method": "FRISTA",
+	}).Code)
+
 	recSlot := doJSON(http.MethodPost, "/api/v1/front-office/schedules", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
 		"poly_code":     "PARU",
 		"doctor_id":     uuid.Must(uuid.NewV7()),
@@ -257,16 +282,32 @@ func TestFrontOfficeE2ELivePG18ValkeyAndTypesenseHTTPFlows(t *testing.T) {
 	var booking antrol.BookingResult
 	require.NoError(t, json.Unmarshal(recCheckin.Body.Bytes(), &booking))
 
+	// Out-of-window future Antrol timestamp rejected with 422 (Minor 3)
+	require.Equal(t, http.StatusUnprocessableEntity, doJSON(http.MethodPost, "/api/v1/front-office/antrol/"+booking.KodeBooking+"/tasks", frontOfficeTok, fac.FacilityID, pat.PatientID, "", map[string]any{
+		"task_id":     2,
+		"occurred_at": baseClock.Add(30 * time.Minute).Format(time.RFC3339),
+	}).Code)
+
+	// Missing X-Context-Patient-Id on Antrol task update rejected with 409 (I1)
+	require.Equal(t, http.StatusConflict, doJSON(http.MethodPost, "/api/v1/front-office/antrol/"+booking.KodeBooking+"/tasks", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
+		"task_id":     2,
+		"occurred_at": baseClock.Add(time.Second).Format(time.RFC3339),
+	}).Code)
+
 	for step := int16(2); step <= 5; step++ {
-		recTask := doJSON(http.MethodPost, "/api/v1/front-office/antrol/"+booking.KodeBooking+"/tasks", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
+		recTask := doJSON(http.MethodPost, "/api/v1/front-office/antrol/"+booking.KodeBooking+"/tasks", frontOfficeTok, fac.FacilityID, pat.PatientID, "", map[string]any{
 			"task_id":     step,
-			"occurred_at": baseClock.Add(time.Duration(step) * time.Minute).Format(time.RFC3339),
+			"occurred_at": baseClock.Add(time.Duration(step) * time.Second).Format(time.RFC3339),
 		})
 		require.Equal(t, http.StatusOK, recTask.Code)
 	}
 
-	// 5. KRIS rooms + General Consent + Bed TB-RO cohort check + Allocation + Discharge Lounge
-	recRoomKRIS := doJSON(http.MethodPost, "/api/v1/beds/rooms", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
+	// 5. KRIS rooms (KOMITE_PPI/KABID_YANMED only — FRONT_OFFICE denied 403 I7) + General Consent + Bed Allocation + Surge HTTP + Discharge Lounge
+	require.Equal(t, http.StatusForbidden, doJSON(http.MethodPost, "/api/v1/beds/rooms", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
+		"ward_code": "ANGGREK", "room_code": "DENY", "max_beds": 2, "cohort_policy": "GENERAL",
+	}).Code)
+
+	recRoomKRIS := doJSON(http.MethodPost, "/api/v1/beds/rooms", yanmedTok, fac.FacilityID, uuid.Nil, "", map[string]any{
 		"ward_code":     "ANGGREK",
 		"room_code":     "KRIS-" + suf,
 		"max_beds":      2,
@@ -276,7 +317,7 @@ func TestFrontOfficeE2ELivePG18ValkeyAndTypesenseHTTPFlows(t *testing.T) {
 	var roomKRIS sqlcgen.CoreBedRoom
 	require.NoError(t, json.Unmarshal(recRoomKRIS.Body.Bytes(), &roomKRIS))
 
-	recBedKRIS := doJSON(http.MethodPost, "/api/v1/beds", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
+	recBedKRIS := doJSON(http.MethodPost, "/api/v1/beds", yanmedTok, fac.FacilityID, uuid.Nil, "", map[string]any{
 		"room_id":  roomKRIS.RoomID,
 		"bed_code": "A1-" + suf,
 	})
@@ -284,7 +325,7 @@ func TestFrontOfficeE2ELivePG18ValkeyAndTypesenseHTTPFlows(t *testing.T) {
 	var bedKRIS sqlcgen.CoreLocationsBed
 	require.NoError(t, json.Unmarshal(recBedKRIS.Body.Bytes(), &bedKRIS))
 
-	recRoomTBRO := doJSON(http.MethodPost, "/api/v1/beds/rooms", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
+	recRoomTBRO := doJSON(http.MethodPost, "/api/v1/beds/rooms", ppiTok, fac.FacilityID, uuid.Nil, "", map[string]any{
 		"ward_code":          "PAGODA",
 		"room_code":          "TBRO-" + suf,
 		"max_beds":           1,
@@ -296,7 +337,7 @@ func TestFrontOfficeE2ELivePG18ValkeyAndTypesenseHTTPFlows(t *testing.T) {
 	var roomTBRO sqlcgen.CoreBedRoom
 	require.NoError(t, json.Unmarshal(recRoomTBRO.Body.Bytes(), &roomTBRO))
 
-	recBedTBRO := doJSON(http.MethodPost, "/api/v1/beds", frontOfficeTok, fac.FacilityID, uuid.Nil, "", map[string]any{
+	recBedTBRO := doJSON(http.MethodPost, "/api/v1/beds", ppiTok, fac.FacilityID, uuid.Nil, "", map[string]any{
 		"room_id":  roomTBRO.RoomID,
 		"bed_code": "T1-" + suf,
 	})
@@ -332,7 +373,13 @@ func TestFrontOfficeE2ELivePG18ValkeyAndTypesenseHTTPFlows(t *testing.T) {
 		"bed_id":       bedKRIS.BedID,
 	}).Code)
 
-	require.Equal(t, http.StatusOK, doJSON(http.MethodPost, "/api/v1/beds/"+bedKRIS.BedID.String()+"/discharge-lounge", frontOfficeTok, fac.FacilityID, uuid.Nil, "", nil).Code)
+	// Missing X-Context-Patient-Id on discharge-lounge -> 409 (I1); valid context -> 200 OK
+	require.Equal(t, http.StatusConflict, doJSON(http.MethodPost, "/api/v1/beds/"+bedKRIS.BedID.String()+"/discharge-lounge", frontOfficeTok, fac.FacilityID, uuid.Nil, "", nil).Code)
+	require.Equal(t, http.StatusOK, doJSON(http.MethodPost, "/api/v1/beds/"+bedKRIS.BedID.String()+"/discharge-lounge", frontOfficeTok, fac.FacilityID, pat.PatientID, "", nil).Code)
+
+	// bed_ready denied for FRONT_OFFICE (403) and allowed for PERAWAT (200) (I7)
+	require.Equal(t, http.StatusForbidden, doJSON(http.MethodPost, "/api/v1/beds/"+bedKRIS.BedID.String()+"/ready", frontOfficeTok, fac.FacilityID, uuid.Nil, "", nil).Code)
+	require.Equal(t, http.StatusOK, doJSON(http.MethodPost, "/api/v1/beds/"+bedKRIS.BedID.String()+"/ready", nurseTok, fac.FacilityID, uuid.Nil, "", nil).Code)
 }
 
 func build16DigitNIK(hexSuffix string) string {

@@ -208,7 +208,20 @@ func (s *ConsentService) RecordSignedConsent(ctx context.Context, facilityID, ve
 		archiveURI := fmt.Sprintf("s3://sidawangi-rme-worm-25y/consents/%s/%s-%x.pdf", facilityID.String(), pat.PatientID.String(), pdfSum[:8])
 		var encNull uuid.NullUUID
 		if req.EncounterID != uuid.Nil {
-			encNull = uuid.NullUUID{UUID: req.EncounterID, Valid: true}
+			enc, eErr := q.GetEncounterByIDForUpdate(ctx, sqlcgen.GetEncounterByIDForUpdateParams{
+				FacilityID:  facilityID,
+				EncounterID: req.EncounterID,
+			})
+			if eErr != nil {
+				if errors.Is(eErr, pgx.ErrNoRows) {
+					return ErrConsentInputInvalid
+				}
+				return eErr
+			}
+			if enc.PatientID != req.PatientID || enc.Status != "ACTIVE" {
+				return ErrConsentInputInvalid
+			}
+			encNull = uuid.NullUUID{UUID: enc.EncounterID, Valid: true}
 		}
 
 		row, iErr := q.InsertGeneralConsent(ctx, sqlcgen.InsertGeneralConsentParams{
@@ -236,6 +249,7 @@ func (s *ConsentService) RecordSignedConsent(ctx context.Context, facilityID, ve
 				FacilityID:  facilityID,
 				EncounterID: req.EncounterID,
 				ConsentID:   uuid.NullUUID{UUID: row.ConsentID, Valid: true},
+				PatientID:   req.PatientID,
 			}); mErr != nil {
 				return mErr
 			}
@@ -260,10 +274,10 @@ func (s *ConsentService) RecordSignedConsent(ctx context.Context, facilityID, ve
 }
 
 func (s *ConsentService) RecordDelayedEmergencyConsent(ctx context.Context, facilityID, verifierActorID uuid.UUID, req DelayedConsentRequest) (ConsentRecord, error) {
-	if s == nil || s.pool == nil || facilityID == uuid.Nil || req.PatientID == uuid.Nil || verifierActorID == uuid.Nil {
+	if s == nil || s.pool == nil || facilityID == uuid.Nil || req.PatientID == uuid.Nil || req.EncounterID == uuid.Nil || verifierActorID == uuid.Nil {
 		return ConsentRecord{}, ErrConsentInputInvalid
 	}
-	if req.ESILevel != 1 && req.ESILevel != 2 {
+	if req.ESILevel != 0 && req.ESILevel != 1 && req.ESILevel != 2 {
 		return ConsentRecord{}, ErrDelayedConsentEmergencyOnly
 	}
 
@@ -271,10 +285,25 @@ func (s *ConsentService) RecordDelayedEmergencyConsent(ctx context.Context, faci
 	var out ConsentRecord
 	txErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: verifierActorID}, func(ctx context.Context, tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
-		var encNull uuid.NullUUID
-		if req.EncounterID != uuid.Nil {
-			encNull = uuid.NullUUID{UUID: req.EncounterID, Valid: true}
+		enc, eErr := q.GetEncounterByIDForUpdate(ctx, sqlcgen.GetEncounterByIDForUpdateParams{
+			FacilityID:  facilityID,
+			EncounterID: req.EncounterID,
+		})
+		if eErr != nil {
+			if errors.Is(eErr, pgx.ErrNoRows) {
+				return ErrConsentInputInvalid
+			}
+			return eErr
 		}
+		if enc.PatientID != req.PatientID || enc.Status != "ACTIVE" {
+			return ErrConsentInputInvalid
+		}
+		// Authoritatively enforce IGD ESI 1/2 from database encounter record (I5).
+		if enc.EncounterClass != "IGD" || !enc.EsiLevel.Valid || (enc.EsiLevel.Int16 != 1 && enc.EsiLevel.Int16 != 2) {
+			return ErrDelayedConsentEmergencyOnly
+		}
+
+		encNull := uuid.NullUUID{UUID: enc.EncounterID, Valid: true}
 		row, iErr := q.InsertGeneralConsent(ctx, sqlcgen.InsertGeneralConsentParams{
 			FacilityID:        facilityID,
 			PatientID:         req.PatientID,
@@ -286,14 +315,13 @@ func (s *ConsentService) RecordDelayedEmergencyConsent(ctx context.Context, faci
 		if iErr != nil {
 			return iErr
 		}
-		if req.EncounterID != uuid.Nil {
-			if _, mErr := q.MarkEncounterConsent(ctx, sqlcgen.MarkEncounterConsentParams{
-				FacilityID:  facilityID,
-				EncounterID: req.EncounterID,
-				ConsentID:   uuid.NullUUID{UUID: row.ConsentID, Valid: true},
-			}); mErr != nil {
-				return mErr
-			}
+		if _, mErr := q.MarkEncounterConsent(ctx, sqlcgen.MarkEncounterConsentParams{
+			FacilityID:  facilityID,
+			EncounterID: enc.EncounterID,
+			ConsentID:   uuid.NullUUID{UUID: row.ConsentID, Valid: true},
+			PatientID:   req.PatientID,
+		}); mErr != nil {
+			return mErr
 		}
 		out = ConsentRecord{
 			ConsentID:         row.ConsentID,
@@ -302,40 +330,32 @@ func (s *ConsentService) RecordDelayedEmergencyConsent(ctx context.Context, faci
 			ConsentMode:       row.ConsentMode,
 			DelayedDeadlineAt: &deadline,
 		}
-		if req.EncounterID != uuid.Nil {
-			eid := req.EncounterID
-			out.EncounterID = &eid
-		}
+		eid := enc.EncounterID
+		out.EncounterID = &eid
 		return nil
 	})
 	return out, txErr
 }
 
-// assertConsentTx enforces FR-012 admission rule within an active facility RLS transaction.
-func assertConsentTx(ctx context.Context, q *sqlcgen.Queries, facilityID, patientID uuid.UUID, consentID uuid.NullUUID, isEmergencyESI12 bool, now time.Time) error {
-	var row sqlcgen.GetLatestGeneralConsentByPatientRow
-	if consentID.Valid && consentID.UUID != uuid.Nil {
-		byID, err := q.GetGeneralConsentByID(ctx, sqlcgen.GetGeneralConsentByIDParams{
-			FacilityID: facilityID,
-			ConsentID:  consentID.UUID,
-		})
-		if err != nil {
-			return ErrGeneralConsentRequired
-		}
-		if byID.PatientID != patientID {
-			return ErrGeneralConsentRequired
-		}
-		row = sqlcgen.GetLatestGeneralConsentByPatientRow(byID)
-	} else {
-		latest, err := q.GetLatestGeneralConsentByPatient(ctx, sqlcgen.GetLatestGeneralConsentByPatientParams{
-			FacilityID: facilityID,
-			PatientID:  patientID,
-		})
-		if err != nil {
-			return ErrGeneralConsentRequired
-		}
-		row = latest
+// assertConsentTx enforces FR-012 encounter-scoped consent within an active facility RLS transaction.
+func assertConsentTx(ctx context.Context, q *sqlcgen.Queries, facilityID, patientID, encounterID uuid.UUID, consentID uuid.NullUUID, isEmergencyESI12 bool, now time.Time) error {
+	if !consentID.Valid || consentID.UUID == uuid.Nil {
+		return ErrGeneralConsentRequired
 	}
+	byID, err := q.GetGeneralConsentByID(ctx, sqlcgen.GetGeneralConsentByIDParams{
+		FacilityID: facilityID,
+		ConsentID:  consentID.UUID,
+	})
+	if err != nil {
+		return ErrGeneralConsentRequired
+	}
+	if byID.PatientID != patientID {
+		return ErrGeneralConsentRequired
+	}
+	if byID.EncounterID.Valid && byID.EncounterID.UUID != encounterID {
+		return ErrGeneralConsentRequired
+	}
+	row := byID
 
 	switch row.ConsentMode {
 	case "SIGNED_DIGITAL":

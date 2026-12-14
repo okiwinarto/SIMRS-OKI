@@ -32,6 +32,7 @@ import (
 
 func main() {
 	logger := newScrubbedLogger(os.Stderr)
+	slog.SetDefault(logger)
 	if err := run(os.Getenv, logger); err != nil {
 		logger.Error("simrs-core stopped with error", "error", err.Error())
 		os.Exit(1)
@@ -39,6 +40,9 @@ func main() {
 }
 
 func run(getenv func(string) string, logger *slog.Logger) error {
+	if logger != nil {
+		slog.SetDefault(logger)
+	}
 	simrsEnv := strings.ToLower(strings.TrimSpace(getenv("SIMRS_ENV")))
 	if simrsEnv == "" {
 		simrsEnv = "development"
@@ -131,6 +135,10 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 	issuer := strings.TrimSpace(getenv("KEYCLOAK_ISSUER_URL"))
 	empiAESHex := strings.TrimSpace(getenv("EMPI_ENCRYPTION_KEY_HEX"))
 	empiPepperHex := strings.TrimSpace(getenv("EMPI_BLIND_INDEX_PEPPER_HEX"))
+	cerbosURL := strings.TrimSpace(getenv("CERBOS_HTTP_URL"))
+	tsHost := strings.TrimSpace(getenv("TYPESENSE_HOST"))
+	tsKey := strings.TrimSpace(getenv("TYPESENSE_API_KEY"))
+	vkAddr := strings.TrimSpace(getenv("VALKEY_ADDR"))
 
 	if normalizedEnv == "staging" || normalizedEnv == "production" {
 		if !iamEnabled {
@@ -145,10 +153,19 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		if empiAESHex == "" || empiPepperHex == "" {
 			return nil, nil, errors.New("fail-closed: EMPI_ENCRYPTION_KEY_HEX dan EMPI_BLIND_INDEX_PEPPER_HEX wajib dikonfigurasi pada lingkungan staging/production")
 		}
+		if cerbosURL == "" {
+			return nil, nil, errors.New("fail-closed: CERBOS_HTTP_URL wajib dikonfigurasi pada lingkungan staging/production")
+		}
+		if tsHost == "" || tsKey == "" {
+			return nil, nil, errors.New("fail-closed: TYPESENSE_HOST dan TYPESENSE_API_KEY wajib dikonfigurasi pada lingkungan staging/production")
+		}
+		if vkAddr == "" {
+			return nil, nil, errors.New("fail-closed: VALKEY_ADDR wajib dikonfigurasi pada lingkungan staging/production")
+		}
 	}
 
 	r := chi.NewRouter()
-	idempStore := httpplatform.NewInMemoryIdempotencyStore()
+	var idempStore httpplatform.IdempotencyStore = httpplatform.NewInMemoryIdempotencyStore()
 	if !iamEnabled {
 		// Unauthenticated development-only mode keeps PatientContextGuard on root router.
 		r.Use(httpplatform.PatientContextGuard())
@@ -236,7 +253,7 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		}
 
 		var pdp iam.PolicyEvaluator = iam.NewLocalPolicyEngine()
-		if cerbosURL := strings.TrimSpace(getenv("CERBOS_HTTP_URL")); cerbosURL != "" {
+		if cerbosURL != "" {
 			cerbosClient, cErr := iam.NewCerbosHTTPClient(cerbosURL)
 			if cErr != nil {
 				cleanupFn()
@@ -252,24 +269,44 @@ func buildRouterWithContext(ctx context.Context, simrsEnv string, getenv func(st
 		}
 
 		var tsIndex empi.PatientSearchIndex
-		if tsHost := strings.TrimSpace(getenv("TYPESENSE_HOST")); tsHost != "" && strings.TrimSpace(getenv("TYPESENSE_API_KEY")) != "" {
-			tsCli, tsErr := empi.NewTypesenseClient(tsHost, getenv("TYPESENSE_API_KEY"))
+		if tsHost != "" && tsKey != "" {
+			tsCli, tsErr := empi.NewTypesenseClient(tsHost, tsKey)
 			if tsErr != nil {
 				cleanupFn()
 				return nil, nil, tsErr
+			}
+			ensureCtx, cancelEnsure := context.WithTimeout(ctx, 5*time.Second)
+			ensureErr := tsCli.EnsureCollection(ensureCtx)
+			cancelEnsure()
+			if ensureErr != nil {
+				if normalizedEnv == "staging" || normalizedEnv == "production" {
+					cleanupFn()
+					return nil, nil, fmt.Errorf("fail-closed: inisialisasi koleksi Typesense EMPI gagal: %w", ensureErr)
+				}
+				if logger != nil {
+					logger.Warn("gagal memastikan koleksi Typesense pada startup dev", "error", httpplatform.ScrubPII(ensureErr.Error()))
+				}
 			}
 			tsIndex = tsCli
 		}
 
 		var locker antrol.SlotQuotaLocker = antrol.NewInMemorySlotLocker()
-		if vkAddr := strings.TrimSpace(getenv("VALKEY_ADDR")); vkAddr != "" {
+		if vkAddr != "" {
 			vkLocker, vkErr := antrol.NewValkeySlotLocker(vkAddr, getenv("VALKEY_PASSWORD"))
 			if vkErr != nil {
 				cleanupFn()
 				return nil, nil, vkErr
 			}
-			locker = vkLocker
 			cleanups = append(cleanups, vkLocker.Close)
+			locker = vkLocker
+
+			vkIdemp, viErr := httpplatform.NewValkeyIdempotencyStore(vkAddr, getenv("VALKEY_PASSWORD"))
+			if viErr != nil {
+				cleanupFn()
+				return nil, nil, viErr
+			}
+			cleanups = append(cleanups, vkIdemp.Close)
+			idempStore = vkIdemp
 		}
 
 		violLogger := iam.NewPGViolationLogger(pool)

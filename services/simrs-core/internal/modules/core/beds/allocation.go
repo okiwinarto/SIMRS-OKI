@@ -14,11 +14,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/rsd-sidawangi/simrs-core/internal/modules/core/iam"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db"
 	"github.com/rsd-sidawangi/simrs-core/internal/platform/db/sqlcgen"
 )
 
-const defaultUVCDecontaminationDuration = 45 * time.Minute
+const (
+	defaultUVCDecontaminationDuration = 45 * time.Minute
+	defaultSurgeApprovalTTL           = 4 * time.Hour
+)
 
 var (
 	ErrInvalidBedInput      = errors.New("parameter manajemen kamar/bed KRIS tidak valid")
@@ -72,20 +76,32 @@ type CreateBedRequest struct {
 	BedCode  string    `json:"bed_code"`
 }
 
-type SurgeOverrideApproval struct {
-	DiagnosisCohort       string    `json:"diagnosis_cohort"`
-	RequestedBy           uuid.UUID `json:"requested_by"`
-	PPIApproverID         uuid.UUID `json:"ppi_approver_id"`
-	KabidYanmedApproverID uuid.UUID `json:"kabid_yanmed_approver_id"`
-	Reason                string    `json:"reason"`
+type SurgeApprovalRequest struct {
+	RoomID          uuid.UUID `json:"room_id"`
+	PatientID       uuid.UUID `json:"patient_id"`
+	DiagnosisCohort string    `json:"diagnosis_cohort"`
+	Reason          string    `json:"reason"`
+}
+
+type SurgeApprovalRecord struct {
+	ApprovalID            uuid.UUID  `json:"approval_id"`
+	FacilityID            uuid.UUID  `json:"facility_id"`
+	RoomID                uuid.UUID  `json:"room_id"`
+	PatientID             uuid.UUID  `json:"patient_id"`
+	DiagnosisCohort       string     `json:"diagnosis_cohort"`
+	RequestedBy           uuid.UUID  `json:"requested_by"`
+	PPIApproverID         *uuid.UUID `json:"ppi_approver_id,omitempty"`
+	KabidYanmedApproverID *uuid.UUID `json:"kabid_yanmed_approver_id,omitempty"`
+	ExpiresAt             time.Time  `json:"expires_at"`
+	ConsumedAt            *time.Time `json:"consumed_at,omitempty"`
 }
 
 type AllocateBedRequest struct {
-	PatientID     uuid.UUID              `json:"patient_id"`
-	EncounterID   uuid.UUID              `json:"encounter_id"`
-	BedID         uuid.UUID              `json:"bed_id"`
-	ConsentID     uuid.UUID              `json:"consent_id,omitempty"`
-	SurgeOverride *SurgeOverrideApproval `json:"surge_override,omitempty"`
+	PatientID       uuid.UUID `json:"patient_id"`
+	EncounterID     uuid.UUID `json:"encounter_id"`
+	BedID           uuid.UUID `json:"bed_id"`
+	ConsentID       uuid.UUID `json:"consent_id,omitempty"`
+	SurgeApprovalID uuid.UUID `json:"surge_approval_id,omitempty"`
 }
 
 type AllocationResult struct {
@@ -236,6 +252,9 @@ func (s *BedService) CreateBed(ctx context.Context, facilityID, actorID uuid.UUI
 		}
 		ward := room.WardCode
 		if w := strings.ToUpper(strings.TrimSpace(req.WardCode)); w != "" {
+			if w != room.WardCode {
+				return fmt.Errorf("%w: ward_code bed (%s) tidak cocok dengan kamar (%s)", ErrInvalidBedInput, w, room.WardCode)
+			}
 			ward = w
 		}
 		var cErr error
@@ -290,6 +309,175 @@ func (s *BedService) GetKRISDashboard(ctx context.Context, facilityID uuid.UUID)
 	return dash, err
 }
 
+func (s *BedService) RequestSurgeApproval(ctx context.Context, facilityID, actorID uuid.UUID, req SurgeApprovalRequest) (SurgeApprovalRecord, error) {
+	if s == nil || s.pool == nil || facilityID == uuid.Nil || actorID == uuid.Nil || req.RoomID == uuid.Nil || req.PatientID == uuid.Nil {
+		return SurgeApprovalRecord{}, ErrInvalidSurgeOverride
+	}
+	cohort := strings.ToUpper(strings.TrimSpace(req.DiagnosisCohort))
+	reason := strings.TrimSpace(req.Reason)
+	if cohort == "" || utf8.RuneCountInString(reason) < 10 {
+		return SurgeApprovalRecord{}, ErrInvalidSurgeOverride
+	}
+	expiresAt := s.nowFn().UTC().Add(defaultSurgeApprovalTTL)
+	var out SurgeApprovalRecord
+	err := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
+		q := sqlcgen.New(tx)
+		if _, rErr := q.GetBedRoomForUpdate(ctx, sqlcgen.GetBedRoomForUpdateParams{FacilityID: facilityID, RoomID: req.RoomID}); rErr != nil {
+			if errors.Is(rErr, pgx.ErrNoRows) {
+				return ErrBedNotFound
+			}
+			return rErr
+		}
+		if _, pErr := q.GetPatientByID(ctx, sqlcgen.GetPatientByIDParams{FacilityID: facilityID, PatientID: req.PatientID}); pErr != nil {
+			if errors.Is(pErr, pgx.ErrNoRows) {
+				return ErrInvalidBedInput
+			}
+			return pErr
+		}
+		row, cErr := q.CreateBedSurgeApproval(ctx, sqlcgen.CreateBedSurgeApprovalParams{
+			FacilityID:      facilityID,
+			RoomID:          req.RoomID,
+			PatientID:       req.PatientID,
+			DiagnosisCohort: cohort,
+			RequestedBy:     actorID,
+			Reason:          reason,
+			ExpiresAt:       pgtype.Timestamptz{Time: expiresAt, Valid: true},
+		})
+		if cErr != nil {
+			return cErr
+		}
+		out = surgeRecordFromRow(row)
+		return nil
+	})
+	return out, err
+}
+
+func (s *BedService) ApproveSurgeApproval(ctx context.Context, principal *iam.Principal, approvalID uuid.UUID) (SurgeApprovalRecord, error) {
+	if s == nil || s.pool == nil || principal == nil || principal.ActiveFacilityID == uuid.Nil || principal.ActorID == uuid.Nil || approvalID == uuid.Nil {
+		return SurgeApprovalRecord{}, ErrInvalidSurgeOverride
+	}
+	isPPI := principal.HasRole("KOMITE_PPI")
+	isYanmed := principal.HasRole("KABID_YANMED")
+	if !isPPI && !isYanmed {
+		return SurgeApprovalRecord{}, ErrInvalidSurgeOverride
+	}
+
+	now := s.nowFn().UTC()
+	facilityID := principal.ActiveFacilityID
+	var out SurgeApprovalRecord
+
+	err := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: principal.ActorID}, func(ctx context.Context, tx pgx.Tx) error {
+		q := sqlcgen.New(tx)
+		row, gErr := q.GetBedSurgeApprovalForUpdate(ctx, sqlcgen.GetBedSurgeApprovalForUpdateParams{
+			FacilityID: facilityID,
+			ApprovalID: approvalID,
+		})
+		if gErr != nil {
+			if errors.Is(gErr, pgx.ErrNoRows) {
+				return ErrInvalidSurgeOverride
+			}
+			return gErr
+		}
+		if row.ConsumedAt.Valid || now.After(row.ExpiresAt.Time.UTC()) || row.RequestedBy == principal.ActorID {
+			return ErrInvalidSurgeOverride
+		}
+		if isPPI && !row.PpiApproverID.Valid && (!row.KabidYanmedApproverID.Valid || row.KabidYanmedApproverID.UUID != principal.ActorID) {
+			updated, uErr := q.ApproveBedSurgePPI(ctx, sqlcgen.ApproveBedSurgePPIParams{
+				FacilityID:    facilityID,
+				ApprovalID:    row.ApprovalID,
+				PpiApproverID: uuid.NullUUID{UUID: principal.ActorID, Valid: true},
+				PpiApprovedAt: pgtype.Timestamptz{Time: now, Valid: true},
+			})
+			if uErr != nil {
+				return uErr
+			}
+			out = surgeRecordFromRow(updated)
+			return nil
+		}
+		if isYanmed && !row.KabidYanmedApproverID.Valid && (!row.PpiApproverID.Valid || row.PpiApproverID.UUID != principal.ActorID) {
+			updated, uErr := q.ApproveBedSurgeKabidYanmed(ctx, sqlcgen.ApproveBedSurgeKabidYanmedParams{
+				FacilityID:            facilityID,
+				ApprovalID:            row.ApprovalID,
+				KabidYanmedApproverID: uuid.NullUUID{UUID: principal.ActorID, Valid: true},
+				KabidYanmedApprovedAt: pgtype.Timestamptz{Time: now, Valid: true},
+			})
+			if uErr != nil {
+				return uErr
+			}
+			out = surgeRecordFromRow(updated)
+			return nil
+		}
+		return ErrInvalidSurgeOverride
+	})
+	return out, err
+}
+
+func (s *BedService) GetEncounterPatientID(ctx context.Context, facilityID, encounterID uuid.UUID) (uuid.UUID, error) {
+	if s == nil || s.pool == nil || facilityID == uuid.Nil || encounterID == uuid.Nil {
+		return uuid.Nil, ErrInvalidBedInput
+	}
+	var patID uuid.UUID
+	err := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID}, func(ctx context.Context, tx pgx.Tx) error {
+		enc, gErr := sqlcgen.New(tx).GetEncounterByID(ctx, sqlcgen.GetEncounterByIDParams{FacilityID: facilityID, EncounterID: encounterID})
+		if gErr != nil {
+			if errors.Is(gErr, pgx.ErrNoRows) {
+				return ErrBedNotFound
+			}
+			return gErr
+		}
+		patID = enc.PatientID
+		return nil
+	})
+	return patID, err
+}
+
+func (s *BedService) GetBedCurrentPatientID(ctx context.Context, facilityID, bedID uuid.UUID) (uuid.UUID, error) {
+	if s == nil || s.pool == nil || facilityID == uuid.Nil || bedID == uuid.Nil {
+		return uuid.Nil, ErrInvalidBedInput
+	}
+	var patID uuid.UUID
+	err := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID}, func(ctx context.Context, tx pgx.Tx) error {
+		row, gErr := sqlcgen.New(tx).GetBedCurrentPatientID(ctx, sqlcgen.GetBedCurrentPatientIDParams{FacilityID: facilityID, BedID: bedID})
+		if gErr != nil {
+			if errors.Is(gErr, pgx.ErrNoRows) {
+				return ErrBedNotFound
+			}
+			return gErr
+		}
+		if !row.CurrentPatientID.Valid {
+			return ErrBedNotAvailable
+		}
+		patID = row.CurrentPatientID.UUID
+		return nil
+	})
+	return patID, err
+}
+
+func surgeRecordFromRow(r sqlcgen.CoreBedSurgeApproval) SurgeApprovalRecord {
+	rec := SurgeApprovalRecord{
+		ApprovalID:      r.ApprovalID,
+		FacilityID:      r.FacilityID,
+		RoomID:          r.RoomID,
+		PatientID:       r.PatientID,
+		DiagnosisCohort: r.DiagnosisCohort,
+		RequestedBy:     r.RequestedBy,
+		ExpiresAt:       r.ExpiresAt.Time.UTC(),
+	}
+	if r.PpiApproverID.Valid {
+		v := r.PpiApproverID.UUID
+		rec.PPIApproverID = &v
+	}
+	if r.KabidYanmedApproverID.Valid {
+		v := r.KabidYanmedApproverID.UUID
+		rec.KabidYanmedApproverID = &v
+	}
+	if r.ConsumedAt.Valid {
+		v := r.ConsumedAt.Time.UTC()
+		rec.ConsumedAt = &v
+	}
+	return rec
+}
+
 func (s *BedService) AllocateBedForAdmission(ctx context.Context, facilityID, actorID uuid.UUID, req AllocateBedRequest) (AllocationResult, error) {
 	if s == nil || s.pool == nil || facilityID == uuid.Nil || req.PatientID == uuid.Nil || req.BedID == uuid.Nil || req.EncounterID == uuid.Nil {
 		return AllocationResult{}, ErrInvalidBedInput
@@ -297,17 +485,8 @@ func (s *BedService) AllocateBedForAdmission(ctx context.Context, facilityID, ac
 	now := s.nowFn().UTC()
 
 	var targetRoomID uuid.UUID
-	var allRooms []sqlcgen.CoreBedRoom
-	var allBeds []sqlcgen.CoreLocationsBed
-
 	if preErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
-		q := sqlcgen.New(tx)
-		var lErr error
-		allRooms, lErr = q.ListBedRoomsByFacility(ctx, facilityID)
-		if lErr != nil {
-			return lErr
-		}
-		allBeds, lErr = q.ListBedsByFacility(ctx, facilityID)
+		allBeds, lErr := sqlcgen.New(tx).ListBedsByFacility(ctx, facilityID)
 		if lErr != nil {
 			return lErr
 		}
@@ -328,7 +507,18 @@ func (s *BedService) AllocateBedForAdmission(ctx context.Context, facilityID, ac
 	var out AllocationResult
 	txErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
-		// Lock room BEFORE bed row (deterministic deadlock-free hierarchy).
+		// Global deadlock-free lock hierarchy: encounter -> room -> bed.
+		enc, eErr := q.GetEncounterByIDForUpdate(ctx, sqlcgen.GetEncounterByIDForUpdateParams{FacilityID: facilityID, EncounterID: req.EncounterID})
+		if eErr != nil {
+			return eErr
+		}
+		if enc.PatientID != req.PatientID || enc.Status != "ACTIVE" {
+			return ErrInvalidBedInput
+		}
+		if enc.BedID.Valid && enc.BedID.UUID != uuid.Nil {
+			return fmt.Errorf("%w: encounter sudah menempati bed lain; gunakan TransferBed", ErrBedNotAvailable)
+		}
+
 		room, rErr := q.GetBedRoomForUpdate(ctx, sqlcgen.GetBedRoomForUpdateParams{FacilityID: facilityID, RoomID: targetRoomID})
 		if rErr != nil {
 			return rErr
@@ -341,28 +531,24 @@ func (s *BedService) AllocateBedForAdmission(ctx context.Context, facilityID, ac
 		if pErr != nil {
 			return pErr
 		}
-		enc, eErr := q.GetEncounterByID(ctx, sqlcgen.GetEncounterByIDParams{FacilityID: facilityID, EncounterID: req.EncounterID})
-		if eErr != nil {
-			return eErr
-		}
-		if enc.PatientID != pat.PatientID {
-			return ErrInvalidBedInput
+		if pat.MergedIntoID.Valid {
+			return fmt.Errorf("%w: pasien sudah di-merge; gunakan profil pasien aktif", ErrInvalidBedInput)
 		}
 
-		// 1. General Consent FR-012 gate
+		// 1. General Consent FR-012 encounter-scoped gate
 		isEmergency := enc.EncounterClass == "IGD" && enc.EsiLevel.Valid && (enc.EsiLevel.Int16 == 1 || enc.EsiLevel.Int16 == 2)
 		consentID := enc.ConsentID
 		if req.ConsentID != uuid.Nil {
 			consentID = uuid.NullUUID{UUID: req.ConsentID, Valid: true}
 		}
-		if cErr := assertConsentTx(ctx, q, facilityID, pat.PatientID, consentID, isEmergency, now); cErr != nil {
+		if cErr := assertConsentTx(ctx, q, facilityID, pat.PatientID, enc.EncounterID, consentID, isEmergency, now); cErr != nil {
 			return cErr
 		}
 
 		// 2. Enforce availability, UV-C timer, HVAC pressure, TB-RO cohort, & KRIS gender/age lock
 		isTBRO := pat.TbRoActive || pat.TbBtaPositif || enc.TbRoActive
 		ageGroup := classifyAgeGroup(pat.BirthDate.Time, now)
-		if vErr := s.validateAndLockRoomPlacementTx(ctx, q, facilityID, room, bed, pat, ageGroup, isTBRO, req.SurgeOverride, now, allRooms, allBeds); vErr != nil {
+		if vErr := s.validateAndLockRoomPlacementTx(ctx, q, facilityID, room, bed, pat, sqlcgen.GetEncounterByIDRow(enc), ageGroup, isTBRO, req.SurgeApprovalID, now); vErr != nil {
 			return vErr
 		}
 
@@ -407,14 +593,12 @@ func (s *BedService) AllocateBedForAdmission(ctx context.Context, facilityID, ac
 	return out, txErr
 }
 
-func (s *BedService) TransferBed(ctx context.Context, facilityID, actorID, encounterID, targetBedID uuid.UUID, surge *SurgeOverrideApproval) (AllocationResult, error) {
+func (s *BedService) TransferBed(ctx context.Context, facilityID, actorID, encounterID, targetBedID, surgeApprovalID uuid.UUID) (AllocationResult, error) {
 	if s == nil || s.pool == nil || facilityID == uuid.Nil || encounterID == uuid.Nil || targetBedID == uuid.Nil {
 		return AllocationResult{}, ErrInvalidBedInput
 	}
 	now := s.nowFn().UTC()
 
-	var allRooms []sqlcgen.CoreBedRoom
-	var allBeds []sqlcgen.CoreLocationsBed
 	var oldBedID, oldRoomID, newRoomID uuid.UUID
 
 	if preErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
@@ -427,12 +611,7 @@ func (s *BedService) TransferBed(ctx context.Context, facilityID, actorID, encou
 			return fmt.Errorf("%w: encounter belum memiliki bed asal untuk ditransfer", ErrInvalidBedInput)
 		}
 		oldBedID = enc.BedID.UUID
-		var lErr error
-		allRooms, lErr = q.ListBedRoomsByFacility(ctx, facilityID)
-		if lErr != nil {
-			return lErr
-		}
-		allBeds, lErr = q.ListBedsByFacility(ctx, facilityID)
+		allBeds, lErr := q.ListBedsByFacility(ctx, facilityID)
 		if lErr != nil {
 			return lErr
 		}
@@ -455,7 +634,15 @@ func (s *BedService) TransferBed(ctx context.Context, facilityID, actorID, encou
 	var out AllocationResult
 	txErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
-		// Lock distinct rooms in canonical UUID order to prevent deadlocks.
+		// Global deadlock-free lock hierarchy: encounter -> sorted rooms -> sorted beds.
+		enc, eErr := q.GetEncounterByIDForUpdate(ctx, sqlcgen.GetEncounterByIDForUpdateParams{FacilityID: facilityID, EncounterID: encounterID})
+		if eErr != nil {
+			return eErr
+		}
+		if enc.Status != "ACTIVE" || !enc.BedID.Valid || enc.BedID.UUID != oldBedID {
+			return ErrBedNotAvailable
+		}
+
 		var oldRoom, newRoom sqlcgen.CoreBedRoom
 		var err error
 		if oldRoomID == newRoomID {
@@ -484,7 +671,6 @@ func (s *BedService) TransferBed(ctx context.Context, facilityID, actorID, encou
 			}
 		}
 
-		// Lock beds in sorted UUID order too.
 		var oldBed, newBed sqlcgen.CoreLocationsBed
 		if oldBedID.String() < targetBedID.String() {
 			oldBed, err = q.GetBedByIDForUpdate(ctx, sqlcgen.GetBedByIDForUpdateParams{FacilityID: facilityID, BedID: oldBedID})
@@ -506,27 +692,37 @@ func (s *BedService) TransferBed(ctx context.Context, facilityID, actorID, encou
 			}
 		}
 
-		enc, eErr := q.GetEncounterByID(ctx, sqlcgen.GetEncounterByIDParams{FacilityID: facilityID, EncounterID: encounterID})
-		if eErr != nil {
-			return eErr
+		if (oldBed.Status != "OCCUPIED" && oldBed.Status != "OUT_OF_SERVICE_HVAC") ||
+			!oldBed.CurrentEncounterID.Valid || oldBed.CurrentEncounterID.UUID != enc.EncounterID {
+			return ErrBedNotAvailable
 		}
+
 		pat, pErr := q.GetPatientByID(ctx, sqlcgen.GetPatientByIDParams{FacilityID: facilityID, PatientID: enc.PatientID})
 		if pErr != nil {
 			return pErr
 		}
+		if pat.MergedIntoID.Valid {
+			return fmt.Errorf("%w: pasien sudah di-merge; gunakan profil pasien aktif", ErrInvalidBedInput)
+		}
 
 		isTBRO := pat.TbRoActive || pat.TbBtaPositif || enc.TbRoActive
 		ageGroup := classifyAgeGroup(pat.BirthDate.Time, now)
-		if vErr := s.validateAndLockRoomPlacementTx(ctx, q, facilityID, newRoom, newBed, pat, ageGroup, isTBRO, surge, now, allRooms, allBeds); vErr != nil {
+		if vErr := s.validateAndLockRoomPlacementTx(ctx, q, facilityID, newRoom, newBed, pat, sqlcgen.GetEncounterByIDRow(enc), ageGroup, isTBRO, surgeApprovalID, now); vErr != nil {
 			return vErr
 		}
 
-		// Release old bed into CLEANING or DECONTAMINATING_UVC
+		// Release old bed into CLEANING, DECONTAMINATING_UVC, or preserve OUT_OF_SERVICE_HVAC while tracking UV-C until
 		relStatus := "CLEANING"
 		var decontamUntil pgtype.Timestamptz
 		if oldRoom.IsNegPressureIso || oldBed.LastOccupantWasTbro {
-			relStatus = "DECONTAMINATING_UVC"
 			decontamUntil = pgtype.Timestamptz{Time: now.Add(defaultUVCDecontaminationDuration), Valid: true}
+			if oldBed.Status != "OUT_OF_SERVICE_HVAC" {
+				relStatus = "DECONTAMINATING_UVC"
+			} else {
+				relStatus = "OUT_OF_SERVICE_HVAC"
+			}
+		} else if oldBed.Status == "OUT_OF_SERVICE_HVAC" {
+			relStatus = "OUT_OF_SERVICE_HVAC"
 		}
 		if _, rErr := q.UpdateBedAllocationState(ctx, sqlcgen.UpdateBedAllocationStateParams{
 			FacilityID:           facilityID,
@@ -590,7 +786,7 @@ func (s *BedService) MoveToDischargeLounge(ctx context.Context, facilityID, acto
 	}
 	now := s.nowFn().UTC()
 
-	var roomID uuid.UUID
+	var roomID, encID uuid.UUID
 	if preErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
 		beds, lErr := sqlcgen.New(tx).ListBedsByFacility(ctx, facilityID)
 		if lErr != nil {
@@ -599,6 +795,9 @@ func (s *BedService) MoveToDischargeLounge(ctx context.Context, facilityID, acto
 		for _, b := range beds {
 			if b.BedID == bedID {
 				roomID = b.RoomID
+				if b.CurrentEncounterID.Valid {
+					encID = b.CurrentEncounterID.UUID
+				}
 				break
 			}
 		}
@@ -609,10 +808,17 @@ func (s *BedService) MoveToDischargeLounge(ctx context.Context, facilityID, acto
 	if roomID == uuid.Nil {
 		return ReleaseBedResult{}, ErrBedNotFound
 	}
+	if encID == uuid.Nil {
+		return ReleaseBedResult{}, fmt.Errorf("%w: tempat tidur tidak sedang terisi pasien", ErrBedNotAvailable)
+	}
 
 	var out ReleaseBedResult
 	txErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
+		enc, eErr := q.GetEncounterByIDForUpdate(ctx, sqlcgen.GetEncounterByIDForUpdateParams{FacilityID: facilityID, EncounterID: encID})
+		if eErr != nil {
+			return eErr
+		}
 		room, rErr := q.GetBedRoomForUpdate(ctx, sqlcgen.GetBedRoomForUpdateParams{FacilityID: facilityID, RoomID: roomID})
 		if rErr != nil {
 			return rErr
@@ -621,14 +827,14 @@ func (s *BedService) MoveToDischargeLounge(ctx context.Context, facilityID, acto
 		if bErr != nil {
 			return bErr
 		}
-		if bed.Status != "OCCUPIED" || !bed.CurrentEncounterID.Valid {
-			return fmt.Errorf("%w: tempat tidur tidak sedang terisi pasien", ErrBedNotAvailable)
+		if (bed.Status != "OCCUPIED" && bed.Status != "OUT_OF_SERVICE_HVAC") ||
+			!bed.CurrentEncounterID.Valid || bed.CurrentEncounterID.UUID != enc.EncounterID || enc.Status != "ACTIVE" {
+			return fmt.Errorf("%w: tempat tidur tidak sedang terisi pasien aktif", ErrBedNotAvailable)
 		}
 
-		encID := bed.CurrentEncounterID.UUID
 		if _, euErr := q.UpdateEncounterBed(ctx, sqlcgen.UpdateEncounterBedParams{
 			FacilityID:        facilityID,
-			EncounterID:       encID,
+			EncounterID:       enc.EncounterID,
 			BedID:             uuid.NullUUID{Valid: false},
 			InDischargeLounge: true,
 			Status:            "DISCHARGE_LOUNGE",
@@ -640,10 +846,16 @@ func (s *BedService) MoveToDischargeLounge(ctx context.Context, facilityID, acto
 		var decontamUntil pgtype.Timestamptz
 		var decontamPtr *time.Time
 		if room.IsNegPressureIso || bed.LastOccupantWasTbro {
-			nextStatus = "DECONTAMINATING_UVC"
 			t := now.Add(defaultUVCDecontaminationDuration)
 			decontamUntil = pgtype.Timestamptz{Time: t, Valid: true}
 			decontamPtr = &t
+			if bed.Status == "OUT_OF_SERVICE_HVAC" {
+				nextStatus = "OUT_OF_SERVICE_HVAC"
+			} else {
+				nextStatus = "DECONTAMINATING_UVC"
+			}
+		} else if bed.Status == "OUT_OF_SERVICE_HVAC" {
+			nextStatus = "OUT_OF_SERVICE_HVAC"
 		}
 		if _, ubErr := q.UpdateBedAllocationState(ctx, sqlcgen.UpdateBedAllocationStateParams{
 			FacilityID:           facilityID,
@@ -710,7 +922,10 @@ func (s *BedService) CompleteCleaningOrDecontamination(ctx context.Context, faci
 		if bErr != nil {
 			return bErr
 		}
-		if bed.Status == "DECONTAMINATING_UVC" && bed.DecontaminationUntil.Valid && now.Before(bed.DecontaminationUntil.Time.UTC()) {
+		if bed.CurrentPatientID.Valid || bed.CurrentEncounterID.Valid {
+			return fmt.Errorf("%w: tempat tidur masih dihuni pasien; pindahkan atau pulangkan pasien terlebih dahulu", ErrBedNotAvailable)
+		}
+		if bed.DecontaminationUntil.Valid && now.Before(bed.DecontaminationUntil.Time.UTC()) {
 			return fmt.Errorf("%w: selesai pada %s", ErrDecontaminationActive, bed.DecontaminationUntil.Time.UTC().Format(time.RFC3339))
 		}
 		if bed.Status != "CLEANING" && bed.Status != "DECONTAMINATING_UVC" && bed.Status != "OUT_OF_SERVICE_HVAC" {
@@ -832,17 +1047,16 @@ func (s *BedService) validateAndLockRoomPlacementTx(
 	room sqlcgen.CoreBedRoom,
 	bed sqlcgen.CoreLocationsBed,
 	pat sqlcgen.GetPatientByIDRow,
+	enc sqlcgen.GetEncounterByIDRow,
 	ageGroup string,
 	isTBRO bool,
-	surge *SurgeOverrideApproval,
+	surgeApprovalID uuid.UUID,
 	now time.Time,
-	allRooms []sqlcgen.CoreBedRoom,
-	allBeds []sqlcgen.CoreLocationsBed,
 ) error {
+	if bed.DecontaminationUntil.Valid && now.Before(bed.DecontaminationUntil.Time.UTC()) {
+		return ErrDecontaminationActive
+	}
 	if bed.Status == "DECONTAMINATING_UVC" {
-		if bed.DecontaminationUntil.Valid && now.Before(bed.DecontaminationUntil.Time.UTC()) {
-			return ErrDecontaminationActive
-		}
 		return ErrDecontaminationActive
 	}
 	if bed.Status != "AVAILABLE" {
@@ -866,7 +1080,7 @@ func (s *BedService) validateAndLockRoomPlacementTx(
 			return &CohortViolationError{
 				Code:         "TBRO_REQUIRES_ISOLATION_OR_COHORT",
 				Detail:       "Pasien tb_ro_active/tb_bta_positif wajib ditempatkan pada Isolasi Tekanan Negatif atau kamar kohort TB-RO sejenis.",
-				Alternatives: findSafeAlternatives(allRooms, allBeds, bed.BedID, true, pat.Sex),
+				Alternatives: findSafeAlternativesTx(ctx, q, facilityID, bed.BedID, true, pat.Sex, ageGroup),
 			}
 		}
 		for _, occ := range occupants {
@@ -874,7 +1088,7 @@ func (s *BedService) validateAndLockRoomPlacementTx(
 				return &CohortViolationError{
 					Code:         "TBRO_CANNOT_MIX_WITH_NONTBRO",
 					Detail:       "Kamar tujuan sedang dihuni pasien non-TB-RO; pencampuran lintas kohort ditolak keras.",
-					Alternatives: findSafeAlternatives(allRooms, allBeds, bed.BedID, true, pat.Sex),
+					Alternatives: findSafeAlternativesTx(ctx, q, facilityID, bed.BedID, true, pat.Sex, ageGroup),
 				}
 			}
 		}
@@ -883,7 +1097,7 @@ func (s *BedService) validateAndLockRoomPlacementTx(
 			return &CohortViolationError{
 				Code:         "NONTB_CANNOT_ENTER_TBRO_COHORT",
 				Detail:       "Pasien non-TB dilarang menempati kamar kohort TB-RO.",
-				Alternatives: findSafeAlternatives(allRooms, allBeds, bed.BedID, false, pat.Sex),
+				Alternatives: findSafeAlternativesTx(ctx, q, facilityID, bed.BedID, false, pat.Sex, ageGroup),
 			}
 		}
 		for _, occ := range occupants {
@@ -891,53 +1105,82 @@ func (s *BedService) validateAndLockRoomPlacementTx(
 				return &CohortViolationError{
 					Code:         "NONTB_CANNOT_MIX_WITH_TBRO",
 					Detail:       "Kamar sedang dihuni pasien TB-RO aktif; pasien non-TB ditolak demi PPI.",
-					Alternatives: findSafeAlternatives(allRooms, allBeds, bed.BedID, false, pat.Sex),
+					Alternatives: findSafeAlternativesTx(ctx, q, facilityID, bed.BedID, false, pat.Sex, ageGroup),
 				}
 			}
 		}
 	}
 
-	// Hard Constraint #2: Multi-bed KRIS Gender (L/P) & Age-Group lock
+	// Hard Constraint #2: Multi-bed KRIS Gender (L/P/U) & Age-Group lock
 	genderConflict := len(occupants) > 0 && room.ActiveSexLock.Valid && room.ActiveSexLock.String != pat.Sex
 	ageConflict := len(occupants) > 0 && room.ActiveAgeGroupLock.Valid && room.ActiveAgeGroupLock.String != ageGroup
 	if genderConflict || ageConflict {
-		if surge == nil {
+		if surgeApprovalID == uuid.Nil {
 			return &CohortViolationError{
 				Code:         "KRIS_GENDER_OR_AGE_LOCK_VIOLATION",
 				Detail:       fmt.Sprintf("Kamar multi-bed terkunci untuk gender=%s / usia=%s; pasien %s / %s ditolak.", room.ActiveSexLock.String, room.ActiveAgeGroupLock.String, pat.Sex, ageGroup),
-				Alternatives: findSafeAlternatives(allRooms, allBeds, bed.BedID, isTBRO, pat.Sex),
+				Alternatives: findSafeAlternativesTx(ctx, q, facilityID, bed.BedID, isTBRO, pat.Sex, ageGroup),
 			}
 		}
-		// Surge override requires identical diagnosis cohort & dual PPI + Kabid Yanmed approval.
-		if strings.TrimSpace(surge.DiagnosisCohort) == "" ||
-			surge.RequestedBy == uuid.Nil || surge.PPIApproverID == uuid.Nil || surge.KabidYanmedApproverID == uuid.Nil ||
-			surge.PPIApproverID == surge.KabidYanmedApproverID || surge.PPIApproverID == surge.RequestedBy || surge.KabidYanmedApproverID == surge.RequestedBy ||
-			utf8.RuneCountInString(strings.TrimSpace(surge.Reason)) < 10 {
+		// Never permit surge override between TB-RO and non-TB (already enforced above!).
+		// Validate persisted dual approval signed independently by KOMITE_PPI and KABID_YANMED.
+		approval, aErr := q.GetBedSurgeApprovalForUpdate(ctx, sqlcgen.GetBedSurgeApprovalForUpdateParams{
+			FacilityID: facilityID,
+			ApprovalID: surgeApprovalID,
+		})
+		if aErr != nil {
 			return ErrInvalidSurgeOverride
 		}
-		// Never permit surge override between TB-RO and non-TB (already enforced above!).
+		if approval.RoomID != room.RoomID || approval.PatientID != pat.PatientID ||
+			approval.ConsumedAt.Valid || now.After(approval.ExpiresAt.Time.UTC()) ||
+			!approval.PpiApproverID.Valid || !approval.KabidYanmedApproverID.Valid ||
+			approval.PpiApproverID.UUID == approval.KabidYanmedApproverID.UUID ||
+			approval.PpiApproverID.UUID == approval.RequestedBy ||
+			approval.KabidYanmedApproverID.UUID == approval.RequestedBy {
+			return ErrInvalidSurgeOverride
+		}
+		cohort := strings.ToUpper(strings.TrimSpace(approval.DiagnosisCohort))
+		if !room.ActiveDiagnosisCohort.Valid || !strings.EqualFold(room.ActiveDiagnosisCohort.String, cohort) {
+			return ErrInvalidSurgeOverride
+		}
+		if enc.DiagnosisCohort.Valid && strings.TrimSpace(enc.DiagnosisCohort.String) != "" &&
+			!strings.EqualFold(enc.DiagnosisCohort.String, cohort) {
+			return ErrInvalidSurgeOverride
+		}
+		if _, cErr := q.ConsumeBedSurgeApproval(ctx, sqlcgen.ConsumeBedSurgeApprovalParams{
+			FacilityID: facilityID,
+			ApprovalID: approval.ApprovalID,
+			ConsumedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		}); cErr != nil {
+			return ErrInvalidSurgeOverride
+		}
 		if _, oErr := q.InsertBedSurgeOverride(ctx, sqlcgen.InsertBedSurgeOverrideParams{
 			FacilityID:           facilityID,
 			RoomID:               room.RoomID,
 			BedID:                bed.BedID,
 			PatientID:            pat.PatientID,
-			DiagnosisCohort:      strings.ToUpper(strings.TrimSpace(surge.DiagnosisCohort)),
-			RequestedBy:          surge.RequestedBy,
-			PpiApproverID:        surge.PPIApproverID,
-			KabidYanmedApproverID: surge.KabidYanmedApproverID,
-			Reason:               strings.TrimSpace(surge.Reason),
+			DiagnosisCohort:      cohort,
+			RequestedBy:          approval.RequestedBy,
+			PpiApproverID:        approval.PpiApproverID.UUID,
+			KabidYanmedApproverID: approval.KabidYanmedApproverID.UUID,
+			Reason:               approval.Reason,
 		}); oErr != nil {
 			return oErr
 		}
 	}
 
-	// Establish room sex/age lock on first occupant placement
-	if len(occupants) == 0 && (pat.Sex == "L" || pat.Sex == "P") {
+	// Establish room sex (L/P/U), age, and diagnosis cohort lock on first occupant placement
+	if len(occupants) == 0 && (pat.Sex == "L" || pat.Sex == "P" || pat.Sex == "U") {
+		var cohortText pgtype.Text
+		if enc.DiagnosisCohort.Valid && strings.TrimSpace(enc.DiagnosisCohort.String) != "" {
+			cohortText = pgtype.Text{String: strings.ToUpper(strings.TrimSpace(enc.DiagnosisCohort.String)), Valid: true}
+		}
 		if _, lErr := q.UpdateBedRoomLocks(ctx, sqlcgen.UpdateBedRoomLocksParams{
-			FacilityID:         facilityID,
-			RoomID:             room.RoomID,
-			ActiveSexLock:      pgtype.Text{String: pat.Sex, Valid: true},
-			ActiveAgeGroupLock: pgtype.Text{String: ageGroup, Valid: true},
+			FacilityID:            facilityID,
+			RoomID:                room.RoomID,
+			ActiveSexLock:         pgtype.Text{String: pat.Sex, Valid: true},
+			ActiveAgeGroupLock:    pgtype.Text{String: ageGroup, Valid: true},
+			ActiveDiagnosisCohort: cohortText,
 		}); lErr != nil {
 			return lErr
 		}
@@ -957,13 +1200,24 @@ func clearRoomLockIfEmptyTx(ctx context.Context, q *sqlcgen.Queries, facilityID,
 		return false, nil
 	}
 	_, uErr := q.UpdateBedRoomLocks(ctx, sqlcgen.UpdateBedRoomLocksParams{
-		FacilityID: facilityID,
-		RoomID:     roomID,
+		FacilityID:            facilityID,
+		RoomID:                roomID,
+		ActiveSexLock:         pgtype.Text{},
+		ActiveAgeGroupLock:    pgtype.Text{},
+		ActiveDiagnosisCohort: pgtype.Text{},
 	})
 	return true, uErr
 }
 
-func findSafeAlternatives(rooms []sqlcgen.CoreBedRoom, beds []sqlcgen.CoreLocationsBed, excludeBed uuid.UUID, isTBRO bool, sex string) []SafeAlternativeBed {
+func findSafeAlternativesTx(ctx context.Context, q *sqlcgen.Queries, facilityID, excludeBed uuid.UUID, isTBRO bool, sex, ageGroup string) []SafeAlternativeBed {
+	rooms, rErr := q.ListBedRoomsByFacility(ctx, facilityID)
+	if rErr != nil {
+		return []SafeAlternativeBed{}
+	}
+	beds, bErr := q.ListBedsByFacility(ctx, facilityID)
+	if bErr != nil {
+		return []SafeAlternativeBed{}
+	}
 	roomByID := make(map[uuid.UUID]sqlcgen.CoreBedRoom, len(rooms))
 	for _, r := range rooms {
 		roomByID[r.RoomID] = r
@@ -990,6 +1244,9 @@ func findSafeAlternatives(rooms []sqlcgen.CoreBedRoom, beds []sqlcgen.CoreLocati
 			}
 		}
 		if rm.ActiveSexLock.Valid && sex != "" && rm.ActiveSexLock.String != sex {
+			continue
+		}
+		if rm.ActiveAgeGroupLock.Valid && ageGroup != "" && rm.ActiveAgeGroupLock.String != ageGroup {
 			continue
 		}
 		out = append(out, SafeAlternativeBed{

@@ -165,17 +165,21 @@ function ClinicalDeskWorkspace() {
       {workspaceMode === 'front-office' ? (
         <FrontOfficeWorkspace
           onActivePatientChange={(selected) =>
-            setTabPatient((prev) => ({
-              ...prev,
+            setTabPatient({
               patientId: selected.patient_id,
+              encounterId: 'front-office-pending',
               noRm: selected.display_no_rm || formatDisplayNoRM(selected.no_rm),
               fullName: selected.full_name,
               birthDate: selected.birth_date.slice(0, 10),
+              ageLabel: '',
+              payerLabel: selected.is_mr_x ? 'IGD Tanpa Identitas' : 'Registrasi Aktif',
+              roomLabel: selected.airborne_precaution ? 'Zona Pagoda (Airborne)' : 'Front-Office',
               allergies: selected.confirmed_allergies,
               isTbRoAirborne: selected.airborne_precaution || selected.tb_ro_active,
               fallRiskHigh: selected.fall_risk_high,
               isDnr: selected.is_dnr,
-            }))
+              contextNonce: globalThis.crypto.randomUUID(),
+            })
           }
         />
       ) : (

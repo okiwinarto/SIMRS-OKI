@@ -108,26 +108,50 @@ func evaluateBTGPolicy(p *Principal, action string) PolicyDecision {
 }
 
 func evaluateFrontOffice(p *Principal, action string) PolicyDecision {
-	isMutation := action != "search" && action != "read_kris" && action != "wristband_zpl"
-	if p.HasRole("READ_ONLY_CLAIM_EVIDENCE") && isMutation {
-		return deny("READ_ONLY_MUTATION_FORBIDDEN", "Pelanggaran Red Line #15: Token READ_ONLY_CLAIM_EVIDENCE dilarang memodifikasi data EMPI, Antrol, atau Bed KRIS.", true)
+	if p.HasRole("READ_ONLY_CLAIM_EVIDENCE") && action != "search" && action != "read_kris" {
+		return deny("READ_ONLY_MUTATION_FORBIDDEN", "Pelanggaran Red Line #15: Token READ_ONLY_CLAIM_EVIDENCE dilarang mengakses gelang/mutasi EMPI, Antrol, atau Bed KRIS.", true)
 	}
 	switch action {
+	case "search", "read_kris":
+		if hasAnyRole(p, "FRONT_OFFICE", "EMPI_STEWARD", "DPJP", "PERAWAT", "KOMITE_PPI", "KABID_YANMED", "APOTEKER", "READ_ONLY_CLAIM_EVIDENCE") {
+			return allow("FRONT_OFFICE_READ_ALLOW", "Akses baca data Front-Office/KRIS diizinkan")
+		}
+		return deny("ROLE_FORBIDDEN", "Peran tidak memiliki hak baca layanan Front-Office/KRIS", true)
 	case "merge", "unmerge":
 		if p.HasRole("EMPI_STEWARD") {
 			return allow("EMPI_STEWARD_ALLOW", "Aksi merge/unmerge EMPI diizinkan untuk EMPI_STEWARD")
 		}
 		return deny("EMPI_STEWARD_REQUIRED", "Hanya peran EMPI_STEWARD (Kepala RM) yang berwenang melakukan merge/unmerge EMPI", true)
-	case "search", "read_kris", "wristband_zpl":
-		if hasAnyRole(p, "FRONT_OFFICE", "EMPI_STEWARD", "DPJP", "PERAWAT", "KOMITE_PPI", "KABID_YANMED", "READ_ONLY_CLAIM_EVIDENCE") {
-			return allow("FRONT_OFFICE_READ_ALLOW", "Akses baca data Front-Office/KRIS diizinkan")
+	case "register", "quick_mrx", "checkin", "consent_record", "wristband_zpl":
+		if hasAnyRole(p, "FRONT_OFFICE", "EMPI_STEWARD", "PERAWAT", "DPJP") {
+			return allow("FRONT_OFFICE_REG_ALLOW", "Aksi registrasi, check-in, consent, atau gelang diizinkan")
 		}
-		return deny("ROLE_FORBIDDEN", "Peran tidak memiliki hak baca layanan Front-Office/KRIS", true)
-	case "register", "quick_mrx", "checkin", "antrol_task", "bed_allocate", "bed_transfer", "discharge_lounge", "bed_ready", "consent_record", "bed_manage", "hvac_telemetry":
-		if hasAnyRole(p, "FRONT_OFFICE", "EMPI_STEWARD", "DPJP", "PERAWAT", "KOMITE_PPI", "KABID_YANMED") {
-			return allow("FRONT_OFFICE_WRITE_ALLOW", "Aksi operasional Front-Office/EMPI/KRIS diizinkan")
+		return deny("ROLE_FORBIDDEN", "Peran tidak berwenang untuk aksi registrasi/consent/gelang Front-Office", true)
+	case "antrol_task":
+		if hasAnyRole(p, "FRONT_OFFICE", "PERAWAT", "DPJP", "APOTEKER") {
+			return allow("ANTROL_TASK_ALLOW", "Aksi pembaruan Task Antrol diizinkan")
 		}
-		return deny("ROLE_FORBIDDEN", "Peran tidak memiliki otorisasi operasional Front-Office/KRIS", true)
+		return deny("ROLE_FORBIDDEN", "Peran tidak berwenang memperbarui Task Antrol", true)
+	case "bed_allocate", "bed_transfer", "discharge_lounge":
+		if hasAnyRole(p, "FRONT_OFFICE", "PERAWAT", "DPJP", "KOMITE_PPI", "KABID_YANMED") {
+			return allow("BED_PLACEMENT_ALLOW", "Aksi penempatan/transfer/discharge lounge bed diizinkan")
+		}
+		return deny("ROLE_FORBIDDEN", "Peran tidak berwenang mengelola penempatan tempat tidur", true)
+	case "bed_ready":
+		if hasAnyRole(p, "PERAWAT", "KOMITE_PPI", "KABID_YANMED") {
+			return allow("BED_READY_ALLOW", "Dekontaminasi selesai & kesiapan bed diizinkan untuk Perawat/PPI/Kabid Yanmed")
+		}
+		return deny("ROLE_FORBIDDEN", "Hanya PERAWAT, KOMITE_PPI, atau KABID_YANMED yang dapat menyatakan bed siap pakai", true)
+	case "bed_manage", "hvac_telemetry", "bed_surge_approve":
+		if hasAnyRole(p, "KOMITE_PPI", "KABID_YANMED") {
+			return allow("BED_GOVERNANCE_ALLOW", "Aksi tata kelola kamar/HVAC/persetujuan surge PPI & Yanmed diizinkan")
+		}
+		return deny("ROLE_FORBIDDEN", "Hanya KOMITE_PPI atau KABID_YANMED yang berwenang melakukan aksi ini", true)
+	case "bed_surge_request":
+		if hasAnyRole(p, "DPJP", "PERAWAT", "KOMITE_PPI", "KABID_YANMED") {
+			return allow("BED_SURGE_REQUEST_ALLOW", "Pengajuan permintaan surge override kohort diizinkan")
+		}
+		return deny("ROLE_FORBIDDEN", "Peran tidak berwenang mengajukan permintaan surge override", true)
 	default:
 		return deny("ACTION_FORBIDDEN", "Aksi front_office tidak dikenal (fail-closed)", false)
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,7 +136,7 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Payload Merge EMPI Tidak Valid", "Format JSON penggabungan EMPI tidak valid.", "urn:simrs:err:invalid-json")
 				return
 			}
-			if !checkOptionalContextPatient(w, req, body.SourcePatientID) {
+			if !requireContextPatient(w, req, body.SourcePatientID) {
 				return
 			}
 			res, err := cfg.EMPI.MergePatients(req.Context(), p, body.SourcePatientID, body.TargetPatientID, body.Reason)
@@ -164,7 +165,7 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Payload Unmerge EMPI Tidak Valid", "Format JSON pembatalan penggabungan EMPI tidak valid.", "urn:simrs:err:invalid-json")
 				return
 			}
-			if !checkOptionalContextPatient(w, req, body.SourcePatientID) {
+			if !requireContextPatient(w, req, body.SourcePatientID) {
 				return
 			}
 			res, err := cfg.EMPI.UnmergePatients(req.Context(), p, body.SourcePatientID, body.TargetPatientID, body.Reason)
@@ -199,7 +200,7 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 
 		// --- Omnichannel Queue & BPJS Antrol Task 1-7 / 99 (FR-003..FR-006) ---
 		pr.Post("/api/v1/front-office/schedules", func(w http.ResponseWriter, req *http.Request) {
-			p, ok := authorizeFrontOffice(w, req, cfg.PDP, cfg.ViolationLogger, "bed_manage")
+			p, ok := authorizeFrontOffice(w, req, cfg.PDP, cfg.ViolationLogger, "antrol_task")
 			if !ok {
 				return
 			}
@@ -279,7 +280,7 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Payload Check-In Tidak Valid", "Format JSON pendaftaran antrean tidak valid.", "urn:simrs:err:invalid-json")
 				return
 			}
-			if !checkOptionalContextPatient(w, req, body.PatientID) {
+			if !requireContextPatient(w, req, body.PatientID) {
 				return
 			}
 			if body.CorrelationID == "" {
@@ -303,6 +304,14 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				return
 			}
 			kodeBooking := chi.URLParam(req, "kode_booking")
+			targetPatientID, bErr := cfg.Antrol.GetBookingPatientID(req.Context(), p.ActiveFacilityID, kodeBooking)
+			if bErr != nil {
+				mapAntrolError(w, req, bErr)
+				return
+			}
+			if !requireContextPatient(w, req, targetPatientID) {
+				return
+			}
 			var body struct {
 				TaskID     int16  `json:"task_id"`
 				OccurredAt string `json:"occurred_at"`
@@ -311,14 +320,20 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Payload Task Antrol Tidak Valid", "Format JSON update Task Antrol tidak valid.", "urn:simrs:err:invalid-json")
 				return
 			}
-			ts := nowFn()
+			now := nowFn().UTC()
+			ts := now
 			if strings.TrimSpace(body.OccurredAt) != "" {
 				parsed, pErr := time.Parse(time.RFC3339, strings.TrimSpace(body.OccurredAt))
 				if pErr != nil {
 					httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Format Waktu Task Tidak Valid", "occurred_at wajib format RFC3339 UTC.", "urn:simrs:err:invalid-timestamp")
 					return
 				}
-				ts = parsed
+				parsedUTC := parsed.UTC()
+				if parsedUTC.After(now.Add(2*time.Minute)) || parsedUTC.Before(now.Add(-24*time.Hour)) {
+					httpplatform.WriteProblem(w, req, http.StatusUnprocessableEntity, "Waktu Task Di Luar Jendela Server", "occurred_at tidak boleh melebihi +2 menit masa depan atau mundur > 24 jam dari waktu server.", "urn:simrs:err:antrol-timestamp-out-of-window")
+					return
+				}
+				ts = parsedUTC
 			}
 			res, err := cfg.Antrol.RecordTaskProgress(req.Context(), p.ActiveFacilityID, p.ActorID, kodeBooking, body.TaskID, ts, req.Header.Get("X-Correlation-Id"))
 			if err != nil {
@@ -404,7 +419,7 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Payload Alokasi Bed Tidak Valid", "Format JSON alokasi tempat tidur tidak valid.", "urn:simrs:err:invalid-json")
 				return
 			}
-			if !checkOptionalContextPatient(w, req, body.PatientID) {
+			if !requireContextPatient(w, req, body.PatientID) {
 				return
 			}
 			res, err := cfg.Beds.AllocateBedForAdmission(req.Context(), p.ActiveFacilityID, p.ActorID, body)
@@ -413,6 +428,53 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				return
 			}
 			writeJSON(w, http.StatusCreated, res)
+		})
+
+		pr.Post("/api/v1/beds/surge-approvals", func(w http.ResponseWriter, req *http.Request) {
+			p, ok := authorizeFrontOffice(w, req, cfg.PDP, cfg.ViolationLogger, "bed_surge_request")
+			if !ok {
+				return
+			}
+			if cfg.Beds == nil {
+				writeServiceUnavailable(w, req, "Layanan Bed KRIS belum terkonfigurasi.")
+				return
+			}
+			var body beds.SurgeApprovalRequest
+			if err := decodeJSONBody(w, req, &body); err != nil {
+				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Payload Permintaan Surge Tidak Valid", "Format JSON permintaan surge override tidak valid.", "urn:simrs:err:invalid-json")
+				return
+			}
+			if !requireContextPatient(w, req, body.PatientID) {
+				return
+			}
+			res, err := cfg.Beds.RequestSurgeApproval(req.Context(), p.ActiveFacilityID, p.ActorID, body)
+			if err != nil {
+				mapBedError(w, req, err)
+				return
+			}
+			writeJSON(w, http.StatusCreated, res)
+		})
+
+		pr.Post("/api/v1/beds/surge-approvals/{approval_id}/approve", func(w http.ResponseWriter, req *http.Request) {
+			p, ok := authorizeFrontOffice(w, req, cfg.PDP, cfg.ViolationLogger, "bed_surge_approve")
+			if !ok {
+				return
+			}
+			if cfg.Beds == nil {
+				writeServiceUnavailable(w, req, "Layanan Bed KRIS belum terkonfigurasi.")
+				return
+			}
+			approvalID, err := uuid.Parse(chi.URLParam(req, "approval_id"))
+			if err != nil || approvalID == uuid.Nil {
+				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "ID Persetujuan Surge Tidak Valid", "Parameter approval_id wajib UUID sah.", "urn:simrs:err:invalid-approval-id")
+				return
+			}
+			res, err := cfg.Beds.ApproveSurgeApproval(req.Context(), p, approvalID)
+			if err != nil {
+				mapBedError(w, req, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, res)
 		})
 
 		pr.Post("/api/v1/beds/transfer", func(w http.ResponseWriter, req *http.Request) {
@@ -425,15 +487,23 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 				return
 			}
 			var body struct {
-				EncounterID   uuid.UUID                   `json:"encounter_id"`
-				TargetBedID   uuid.UUID                   `json:"target_bed_id"`
-				SurgeOverride *beds.SurgeOverrideApproval `json:"surge_override,omitempty"`
+				EncounterID     uuid.UUID `json:"encounter_id"`
+				TargetBedID     uuid.UUID `json:"target_bed_id"`
+				SurgeApprovalID uuid.UUID `json:"surge_approval_id,omitempty"`
 			}
 			if err := decodeJSONBody(w, req, &body); err != nil {
 				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "Payload Transfer Bed Tidak Valid", "Format JSON pindah tempat tidur tidak valid.", "urn:simrs:err:invalid-json")
 				return
 			}
-			res, err := cfg.Beds.TransferBed(req.Context(), p.ActiveFacilityID, p.ActorID, body.EncounterID, body.TargetBedID, body.SurgeOverride)
+			targetPatientID, pErr := cfg.Beds.GetEncounterPatientID(req.Context(), p.ActiveFacilityID, body.EncounterID)
+			if pErr != nil {
+				mapBedError(w, req, pErr)
+				return
+			}
+			if !requireContextPatient(w, req, targetPatientID) {
+				return
+			}
+			res, err := cfg.Beds.TransferBed(req.Context(), p.ActiveFacilityID, p.ActorID, body.EncounterID, body.TargetBedID, body.SurgeApprovalID)
 			if err != nil {
 				mapBedError(w, req, err)
 				return
@@ -453,6 +523,14 @@ func MountRoutes(r chi.Router, cfg RouterConfig) {
 			bedID, err := uuid.Parse(chi.URLParam(req, "bed_id"))
 			if err != nil || bedID == uuid.Nil {
 				httpplatform.WriteProblem(w, req, http.StatusBadRequest, "ID Bed Tidak Valid", "Parameter bed_id wajib UUID sah.", "urn:simrs:err:invalid-bed-id")
+				return
+			}
+			targetPatientID, pErr := cfg.Beds.GetBedCurrentPatientID(req.Context(), p.ActiveFacilityID, bedID)
+			if pErr != nil {
+				mapBedError(w, req, pErr)
+				return
+			}
+			if !requireContextPatient(w, req, targetPatientID) {
 				return
 			}
 			res, err := cfg.Beds.MoveToDischargeLounge(req.Context(), p.ActiveFacilityID, p.ActorID, bedID)
@@ -620,14 +698,11 @@ func authorizeFrontOffice(w http.ResponseWriter, req *http.Request, pdp iam.Poli
 	return p, true
 }
 
-func checkOptionalContextPatient(w http.ResponseWriter, req *http.Request, patientID uuid.UUID) bool {
-	hdr := strings.TrimSpace(req.Header.Get("X-Context-Patient-Id"))
-	if hdr == "" {
-		return true
-	}
+func requireContextPatient(w http.ResponseWriter, req *http.Request, patientID uuid.UUID) bool {
+	hdr := strings.TrimSpace(req.Header.Get(httpplatform.HeaderContextPatientID))
 	parsed, err := uuid.Parse(hdr)
-	if err != nil || parsed != patientID {
-		httpplatform.WriteProblem(w, req, http.StatusConflict, "Patient Context Mismatch", "Header X-Context-Patient-Id tidak cocok dengan patient_id target.", "urn:simrs:err:patient-context-mismatch")
+	if hdr == "" || err != nil || parsed != patientID {
+		httpplatform.WriteProblem(w, req, http.StatusConflict, "Patient Context Mismatch", "Header X-Context-Patient-Id wajib hadir dan cocok dengan patient_id target.", "urn:simrs:err:patient-context-mismatch")
 		return false
 	}
 	return true
@@ -641,7 +716,15 @@ func mapEMPIError(w http.ResponseWriter, req *http.Request, err error) {
 	var dup *empi.ConflictDuplicateError
 	switch {
 	case errors.As(err, &dup):
-		httpplatform.WriteProblem(w, req, http.StatusConflict, "Kandidat Duplikat EMPI Terdeteksi", dup.Error(), "urn:simrs:err:empi-duplicate")
+		violations := make([]httpplatform.Violation, 0, len(dup.Candidates))
+		for _, c := range dup.Candidates {
+			violations = append(violations, httpplatform.Violation{
+				Field:   "candidate_patient_id",
+				Code:    string(dup.Outcome),
+				Message: c.NoRM + " | " + c.FullName + " | skor=" + strconv.FormatFloat(c.Score, 'f', 1, 64),
+			})
+		}
+		httpplatform.WriteProblem(w, req, http.StatusConflict, "Kandidat Duplikat EMPI Terdeteksi", dup.Error(), "urn:simrs:err:empi-duplicate", violations...)
 	case errors.Is(err, empi.ErrConcurrentEncounters):
 		httpplatform.WriteProblem(w, req, http.StatusConflict, "Bentrok Kunjungan Aktif", err.Error(), "urn:simrs:err:concurrent-encounters")
 	case errors.Is(err, empi.ErrEMPIForbidden):

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,8 @@ var (
 	ErrConcurrentEncounters     = errors.New("kedua pasien sama-sama memiliki kunjungan aktif; selesaikan atau tautkan kunjungan terlebih dahulu")
 	ErrInvalidMergeState        = errors.New("status merge/unmerge pasien tidak valid")
 )
+
+var searchRawNIKRegex = regexp.MustCompile(`(?:\b\d{16}\b|\b\d{4}[-\s]\d{4}[-\s]\d{4}[-\s]\d{4}\b)`)
 
 // ConflictDuplicateError wraps duplicate match candidates so HTTP/UI layers can render side-by-side comparison.
 type ConflictDuplicateError struct {
@@ -217,7 +220,7 @@ func (s *Service) MatchPatient(ctx context.Context, facilityID uuid.UUID, req Ma
 		return MatchResponse{}, err
 	}
 
-	if len(out.Candidates) == 0 && s.search != nil && strings.TrimSpace(req.SearchText) != "" {
+	if len(out.Candidates) == 0 && s.search != nil && strings.TrimSpace(req.SearchText) != "" && !searchRawNIKRegex.MatchString(req.SearchText) {
 		hits, sErr := s.search.SearchPatients(ctx, facilityID, req.SearchText)
 		if sErr == nil && len(hits) > 0 {
 			for _, h := range hits {
@@ -539,22 +542,13 @@ func (s *Service) MergePatients(ctx context.Context, principal *iam.Principal, s
 	facilityID := principal.ActiveFacilityID
 	var out MergeResult
 	var updatedSource PatientRecord
+	var updatedPhone4 string
 
 	txErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: principal.ActorID}, func(ctx context.Context, tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
-		src, sErr := q.GetPatientByID(ctx, sqlcgen.GetPatientByIDParams{FacilityID: facilityID, PatientID: sourcePatientID})
-		if sErr != nil {
-			if errors.Is(sErr, pgx.ErrNoRows) {
-				return ErrPatientNotFound
-			}
-			return sErr
-		}
-		tgt, tErr := q.GetPatientByID(ctx, sqlcgen.GetPatientByIDParams{FacilityID: facilityID, PatientID: targetPatientID})
-		if tErr != nil {
-			if errors.Is(tErr, pgx.ErrNoRows) {
-				return ErrPatientNotFound
-			}
-			return tErr
+		src, tgt, lErr := lockPatientPairForUpdate(ctx, q, facilityID, sourcePatientID, targetPatientID)
+		if lErr != nil {
+			return lErr
 		}
 		if src.MergedIntoID.Valid || tgt.MergedIntoID.Valid {
 			return fmt.Errorf("%w: pasien sumber atau target sudah berstatus merged", ErrInvalidMergeState)
@@ -578,6 +572,9 @@ func (s *Service) MergePatients(ctx context.Context, principal *iam.Principal, s
 		}
 		var reassigned []uuid.UUID
 		if len(allSourceEncIDs) > 0 {
+			if _, cfgErr := q.SetEMPILineageReassignContext(ctx); cfgErr != nil {
+				return cfgErr
+			}
 			reassigned, aeErr = q.ReassignEncountersByIDs(ctx, sqlcgen.ReassignEncountersByIDsParams{
 				FacilityID:  facilityID,
 				PatientID:   sourcePatientID,
@@ -586,6 +583,30 @@ func (s *Service) MergePatients(ctx context.Context, principal *iam.Principal, s
 			})
 			if aeErr != nil {
 				return aeErr
+			}
+			if _, bErr := q.ReassignBedsPatientByEncounterIDs(ctx, sqlcgen.ReassignBedsPatientByEncounterIDsParams{
+				FacilityID:       facilityID,
+				CurrentPatientID: uuid.NullUUID{UUID: sourcePatientID, Valid: true},
+				CurrentPatientID_2: uuid.NullUUID{UUID: targetPatientID, Valid: true},
+				Column4:          allSourceEncIDs,
+			}); bErr != nil {
+				return bErr
+			}
+			if _, abErr := q.ReassignAntrolBookingsPatientByEncounterIDs(ctx, sqlcgen.ReassignAntrolBookingsPatientByEncounterIDsParams{
+				FacilityID:  facilityID,
+				PatientID:   sourcePatientID,
+				PatientID_2: targetPatientID,
+				Column4:     allSourceEncIDs,
+			}); abErr != nil {
+				return abErr
+			}
+			if _, gcErr := q.ReassignGeneralConsentsPatientByEncounterIDs(ctx, sqlcgen.ReassignGeneralConsentsPatientByEncounterIDsParams{
+				FacilityID:  facilityID,
+				PatientID:   sourcePatientID,
+				PatientID_2: targetPatientID,
+				Column4:     allSourceEncIDs,
+			}); gcErr != nil {
+				return gcErr
 			}
 		}
 		if reassigned == nil {
@@ -624,14 +645,15 @@ func (s *Service) MergePatients(ctx context.Context, principal *iam.Principal, s
 			TargetPatientID:        targetPatientID,
 			ReassignedEncounterIDs: reassigned,
 		}
-		updatedSource = patientFromGetRow(src)
+		updatedSource = patientFromGetRow(sqlcgen.GetPatientByIDRow(src))
+		updatedPhone4 = src.PhoneLast4.String
 		return nil
 	})
 	if txErr != nil {
 		return MergeResult{}, txErr
 	}
 
-	s.syncSearchBestEffort(ctx, updatedSource, "", "", targetPatientID.String())
+	s.syncSearchBestEffort(ctx, updatedSource, updatedSource.MotherName, updatedPhone4, targetPatientID.String())
 	return out, nil
 }
 
@@ -653,15 +675,13 @@ func (s *Service) UnmergePatients(ctx context.Context, principal *iam.Principal,
 	facilityID := principal.ActiveFacilityID
 	var out MergeResult
 	var restoredSource PatientRecord
+	var restoredPhone4 string
 
 	txErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: principal.ActorID}, func(ctx context.Context, tx pgx.Tx) error {
 		q := sqlcgen.New(tx)
-		src, sErr := q.GetPatientByID(ctx, sqlcgen.GetPatientByIDParams{FacilityID: facilityID, PatientID: sourcePatientID})
-		if sErr != nil {
-			if errors.Is(sErr, pgx.ErrNoRows) {
-				return ErrPatientNotFound
-			}
-			return sErr
+		src, _, lockErr := lockPatientPairForUpdate(ctx, q, facilityID, sourcePatientID, targetPatientID)
+		if lockErr != nil {
+			return lockErr
 		}
 		if !src.MergedIntoID.Valid || src.MergedIntoID.UUID != targetPatientID {
 			return fmt.Errorf("%w: pasien sumber tidak sedang ter-merge ke target tersebut", ErrInvalidMergeState)
@@ -682,6 +702,9 @@ func (s *Service) UnmergePatients(ctx context.Context, principal *iam.Principal,
 
 		var restoredIDs []uuid.UUID
 		if len(encIDs) > 0 {
+			if _, cfgErr := q.SetEMPILineageReassignContext(ctx); cfgErr != nil {
+				return cfgErr
+			}
 			restoredIDs, lErr = q.ReassignEncountersByIDs(ctx, sqlcgen.ReassignEncountersByIDsParams{
 				FacilityID:  facilityID,
 				PatientID:   targetPatientID,
@@ -690,6 +713,30 @@ func (s *Service) UnmergePatients(ctx context.Context, principal *iam.Principal,
 			})
 			if lErr != nil {
 				return lErr
+			}
+			if _, bErr := q.ReassignBedsPatientByEncounterIDs(ctx, sqlcgen.ReassignBedsPatientByEncounterIDsParams{
+				FacilityID:         facilityID,
+				CurrentPatientID:   uuid.NullUUID{UUID: targetPatientID, Valid: true},
+				CurrentPatientID_2: uuid.NullUUID{UUID: sourcePatientID, Valid: true},
+				Column4:            encIDs,
+			}); bErr != nil {
+				return bErr
+			}
+			if _, abErr := q.ReassignAntrolBookingsPatientByEncounterIDs(ctx, sqlcgen.ReassignAntrolBookingsPatientByEncounterIDsParams{
+				FacilityID:  facilityID,
+				PatientID:   targetPatientID,
+				PatientID_2: sourcePatientID,
+				Column4:     encIDs,
+			}); abErr != nil {
+				return abErr
+			}
+			if _, gcErr := q.ReassignGeneralConsentsPatientByEncounterIDs(ctx, sqlcgen.ReassignGeneralConsentsPatientByEncounterIDsParams{
+				FacilityID:  facilityID,
+				PatientID:   targetPatientID,
+				PatientID_2: sourcePatientID,
+				Column4:     encIDs,
+			}); gcErr != nil {
+				return gcErr
 			}
 		}
 		if restoredIDs == nil {
@@ -728,14 +775,15 @@ func (s *Service) UnmergePatients(ctx context.Context, principal *iam.Principal,
 			TargetPatientID:        targetPatientID,
 			ReassignedEncounterIDs: restoredIDs,
 		}
-		restoredSource = patientFromGetRow(src)
+		restoredSource = patientFromGetRow(sqlcgen.GetPatientByIDRow(src))
+		restoredPhone4 = src.PhoneLast4.String
 		return nil
 	})
 	if txErr != nil {
 		return MergeResult{}, txErr
 	}
 
-	s.syncSearchBestEffort(ctx, restoredSource, restoredSource.MotherName, "", "")
+	s.syncSearchBestEffort(ctx, restoredSource, restoredSource.MotherName, restoredPhone4, "")
 	return out, nil
 }
 
@@ -865,11 +913,50 @@ func (s *Service) findDeterministicMatchTx(ctx context.Context, q *sqlcgen.Queri
 	return CandidateProfile{}, false, nil
 }
 
+func lockPatientPairForUpdate(ctx context.Context, q *sqlcgen.Queries, facilityID, sourceID, targetID uuid.UUID) (sqlcgen.GetPatientByIDForUpdateRow, sqlcgen.GetPatientByIDForUpdateRow, error) {
+	firstID, secondID := sourceID, targetID
+	swapped := false
+	if secondID.String() < firstID.String() {
+		firstID, secondID = secondID, firstID
+		swapped = true
+	}
+	firstRow, err := q.GetPatientByIDForUpdate(ctx, sqlcgen.GetPatientByIDForUpdateParams{FacilityID: facilityID, PatientID: firstID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlcgen.GetPatientByIDForUpdateRow{}, sqlcgen.GetPatientByIDForUpdateRow{}, ErrPatientNotFound
+		}
+		return sqlcgen.GetPatientByIDForUpdateRow{}, sqlcgen.GetPatientByIDForUpdateRow{}, err
+	}
+	secondRow, err := q.GetPatientByIDForUpdate(ctx, sqlcgen.GetPatientByIDForUpdateParams{FacilityID: facilityID, PatientID: secondID})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return sqlcgen.GetPatientByIDForUpdateRow{}, sqlcgen.GetPatientByIDForUpdateRow{}, ErrPatientNotFound
+		}
+		return sqlcgen.GetPatientByIDForUpdateRow{}, sqlcgen.GetPatientByIDForUpdateRow{}, err
+	}
+	if swapped {
+		return secondRow, firstRow, nil
+	}
+	return firstRow, secondRow, nil
+}
+
 func (s *Service) scoreProbabilisticTx(ctx context.Context, q *sqlcgen.Queries, facilityID uuid.UUID, probe CandidateProfile) ([]CandidateProfile, MatchOutcome, error) {
 	if strings.TrimSpace(probe.FullName) == "" {
 		return nil, OutcomeNoMatch, nil
 	}
-	rows, err := q.ListActivePatientsForProbabilisticMatch(ctx, facilityID)
+	cleanedName := cleanPersonName(probe.FullName)
+	var namePrefix2 string
+	runes := []rune(cleanedName)
+	if len(runes) >= 2 {
+		namePrefix2 = string(runes[:2])
+	}
+	rows, err := q.ListProbabilisticCandidates(ctx, sqlcgen.ListProbabilisticCandidatesParams{
+		FacilityID:   facilityID,
+		HasBirthDate: !probe.BirthDate.IsZero(),
+		BirthDate:    pgtype.Date{Time: probe.BirthDate, Valid: !probe.BirthDate.IsZero()},
+		PhoneLast4:   strings.TrimSpace(probe.PhoneLast4),
+		NamePrefix2:  namePrefix2,
+	})
 	if err != nil {
 		return nil, OutcomeNoMatch, err
 	}

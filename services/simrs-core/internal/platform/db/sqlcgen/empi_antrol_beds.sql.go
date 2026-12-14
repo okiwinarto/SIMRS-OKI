@@ -12,6 +12,166 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const advanceScheduleSlotCounters = `-- name: AdvanceScheduleSlotCounters :one
+UPDATE core.doctor_schedule_slots
+SET quota_used = $3,
+    next_queue_number = $4,
+    updated_at = now()
+WHERE facility_id = $1
+  AND slot_id = $2
+RETURNING slot_id, quota_total, quota_used, next_queue_number, status, updated_at
+`
+
+type AdvanceScheduleSlotCountersParams struct {
+	FacilityID      uuid.UUID `json:"facility_id"`
+	SlotID          uuid.UUID `json:"slot_id"`
+	QuotaUsed       int32     `json:"quota_used"`
+	NextQueueNumber int32     `json:"next_queue_number"`
+}
+
+type AdvanceScheduleSlotCountersRow struct {
+	SlotID          uuid.UUID          `json:"slot_id"`
+	QuotaTotal      int32              `json:"quota_total"`
+	QuotaUsed       int32              `json:"quota_used"`
+	NextQueueNumber int32              `json:"next_queue_number"`
+	Status          string             `json:"status"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) AdvanceScheduleSlotCounters(ctx context.Context, arg AdvanceScheduleSlotCountersParams) (AdvanceScheduleSlotCountersRow, error) {
+	row := q.db.QueryRow(ctx, advanceScheduleSlotCounters,
+		arg.FacilityID,
+		arg.SlotID,
+		arg.QuotaUsed,
+		arg.NextQueueNumber,
+	)
+	var i AdvanceScheduleSlotCountersRow
+	err := row.Scan(
+		&i.SlotID,
+		&i.QuotaTotal,
+		&i.QuotaUsed,
+		&i.NextQueueNumber,
+		&i.Status,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const approveBedSurgeKabidYanmed = `-- name: ApproveBedSurgeKabidYanmed :one
+UPDATE core.bed_surge_approvals
+SET kabid_yanmed_approver_id = $3,
+    kabid_yanmed_approved_at = $4
+WHERE facility_id = $1
+  AND approval_id = $2
+  AND kabid_yanmed_approver_id IS NULL
+RETURNING approval_id, facility_id, room_id, patient_id, diagnosis_cohort, requested_by, ppi_approver_id, ppi_approved_at, kabid_yanmed_approver_id, kabid_yanmed_approved_at, reason, consumed_at, expires_at, created_at
+`
+
+type ApproveBedSurgeKabidYanmedParams struct {
+	FacilityID            uuid.UUID          `json:"facility_id"`
+	ApprovalID            uuid.UUID          `json:"approval_id"`
+	KabidYanmedApproverID uuid.NullUUID      `json:"kabid_yanmed_approver_id"`
+	KabidYanmedApprovedAt pgtype.Timestamptz `json:"kabid_yanmed_approved_at"`
+}
+
+func (q *Queries) ApproveBedSurgeKabidYanmed(ctx context.Context, arg ApproveBedSurgeKabidYanmedParams) (CoreBedSurgeApproval, error) {
+	row := q.db.QueryRow(ctx, approveBedSurgeKabidYanmed,
+		arg.FacilityID,
+		arg.ApprovalID,
+		arg.KabidYanmedApproverID,
+		arg.KabidYanmedApprovedAt,
+	)
+	var i CoreBedSurgeApproval
+	err := row.Scan(
+		&i.ApprovalID,
+		&i.FacilityID,
+		&i.RoomID,
+		&i.PatientID,
+		&i.DiagnosisCohort,
+		&i.RequestedBy,
+		&i.PpiApproverID,
+		&i.PpiApprovedAt,
+		&i.KabidYanmedApproverID,
+		&i.KabidYanmedApprovedAt,
+		&i.Reason,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const approveBedSurgePPI = `-- name: ApproveBedSurgePPI :one
+UPDATE core.bed_surge_approvals
+SET ppi_approver_id = $3,
+    ppi_approved_at = $4
+WHERE facility_id = $1
+  AND approval_id = $2
+  AND ppi_approver_id IS NULL
+RETURNING approval_id, facility_id, room_id, patient_id, diagnosis_cohort, requested_by, ppi_approver_id, ppi_approved_at, kabid_yanmed_approver_id, kabid_yanmed_approved_at, reason, consumed_at, expires_at, created_at
+`
+
+type ApproveBedSurgePPIParams struct {
+	FacilityID    uuid.UUID          `json:"facility_id"`
+	ApprovalID    uuid.UUID          `json:"approval_id"`
+	PpiApproverID uuid.NullUUID      `json:"ppi_approver_id"`
+	PpiApprovedAt pgtype.Timestamptz `json:"ppi_approved_at"`
+}
+
+func (q *Queries) ApproveBedSurgePPI(ctx context.Context, arg ApproveBedSurgePPIParams) (CoreBedSurgeApproval, error) {
+	row := q.db.QueryRow(ctx, approveBedSurgePPI,
+		arg.FacilityID,
+		arg.ApprovalID,
+		arg.PpiApproverID,
+		arg.PpiApprovedAt,
+	)
+	var i CoreBedSurgeApproval
+	err := row.Scan(
+		&i.ApprovalID,
+		&i.FacilityID,
+		&i.RoomID,
+		&i.PatientID,
+		&i.DiagnosisCohort,
+		&i.RequestedBy,
+		&i.PpiApproverID,
+		&i.PpiApprovedAt,
+		&i.KabidYanmedApproverID,
+		&i.KabidYanmedApprovedAt,
+		&i.Reason,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const consumeBedSurgeApproval = `-- name: ConsumeBedSurgeApproval :one
+UPDATE core.bed_surge_approvals
+SET consumed_at = $3
+WHERE facility_id = $1
+  AND approval_id = $2
+  AND consumed_at IS NULL
+RETURNING approval_id, consumed_at
+`
+
+type ConsumeBedSurgeApprovalParams struct {
+	FacilityID uuid.UUID          `json:"facility_id"`
+	ApprovalID uuid.UUID          `json:"approval_id"`
+	ConsumedAt pgtype.Timestamptz `json:"consumed_at"`
+}
+
+type ConsumeBedSurgeApprovalRow struct {
+	ApprovalID uuid.UUID          `json:"approval_id"`
+	ConsumedAt pgtype.Timestamptz `json:"consumed_at"`
+}
+
+func (q *Queries) ConsumeBedSurgeApproval(ctx context.Context, arg ConsumeBedSurgeApprovalParams) (ConsumeBedSurgeApprovalRow, error) {
+	row := q.db.QueryRow(ctx, consumeBedSurgeApproval, arg.FacilityID, arg.ApprovalID, arg.ConsumedAt)
+	var i ConsumeBedSurgeApprovalRow
+	err := row.Scan(&i.ApprovalID, &i.ConsumedAt)
+	return i, err
+}
+
 const createBedRoom = `-- name: CreateBedRoom :one
 INSERT INTO core.bed_rooms (
     facility_id,
@@ -38,7 +198,7 @@ INSERT INTO core.bed_rooms (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
 )
-RETURNING room_id, facility_id, ward_code, room_code, max_beds, is_kris_exempt, kris_exempt_reason, is_neg_pressure_iso, cohort_policy, kris_building_porosity, kris_ventilation_6ach, kris_lighting_ok, kris_bed_adjustable, kris_bedside_cabinet, kris_temp_20_26c, kris_separation_gender_age_inf, kris_max_4_beds, kris_curtain_partition, kris_ensuite_bathroom, kris_accessible_bathroom, kris_o2_outlet, active_sex_lock, active_age_group_lock, neg_pressure_pa, created_at, updated_at
+RETURNING room_id, facility_id, ward_code, room_code, max_beds, is_kris_exempt, kris_exempt_reason, is_neg_pressure_iso, cohort_policy, kris_building_porosity, kris_ventilation_6ach, kris_lighting_ok, kris_bed_adjustable, kris_bedside_cabinet, kris_temp_20_26c, kris_separation_gender_age_inf, kris_max_4_beds, kris_curtain_partition, kris_ensuite_bathroom, kris_accessible_bathroom, kris_o2_outlet, active_sex_lock, active_age_group_lock, active_diagnosis_cohort, neg_pressure_pa, created_at, updated_at
 `
 
 type CreateBedRoomParams struct {
@@ -114,9 +274,65 @@ func (q *Queries) CreateBedRoom(ctx context.Context, arg CreateBedRoomParams) (C
 		&i.KrisO2Outlet,
 		&i.ActiveSexLock,
 		&i.ActiveAgeGroupLock,
+		&i.ActiveDiagnosisCohort,
 		&i.NegPressurePa,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const createBedSurgeApproval = `-- name: CreateBedSurgeApproval :one
+INSERT INTO core.bed_surge_approvals (
+    facility_id,
+    room_id,
+    patient_id,
+    diagnosis_cohort,
+    requested_by,
+    reason,
+    expires_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7
+)
+RETURNING approval_id, facility_id, room_id, patient_id, diagnosis_cohort, requested_by, ppi_approver_id, ppi_approved_at, kabid_yanmed_approver_id, kabid_yanmed_approved_at, reason, consumed_at, expires_at, created_at
+`
+
+type CreateBedSurgeApprovalParams struct {
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	RoomID          uuid.UUID          `json:"room_id"`
+	PatientID       uuid.UUID          `json:"patient_id"`
+	DiagnosisCohort string             `json:"diagnosis_cohort"`
+	RequestedBy     uuid.UUID          `json:"requested_by"`
+	Reason          string             `json:"reason"`
+	ExpiresAt       pgtype.Timestamptz `json:"expires_at"`
+}
+
+func (q *Queries) CreateBedSurgeApproval(ctx context.Context, arg CreateBedSurgeApprovalParams) (CoreBedSurgeApproval, error) {
+	row := q.db.QueryRow(ctx, createBedSurgeApproval,
+		arg.FacilityID,
+		arg.RoomID,
+		arg.PatientID,
+		arg.DiagnosisCohort,
+		arg.RequestedBy,
+		arg.Reason,
+		arg.ExpiresAt,
+	)
+	var i CoreBedSurgeApproval
+	err := row.Scan(
+		&i.ApprovalID,
+		&i.FacilityID,
+		&i.RoomID,
+		&i.PatientID,
+		&i.DiagnosisCohort,
+		&i.RequestedBy,
+		&i.PpiApproverID,
+		&i.PpiApprovedAt,
+		&i.KabidYanmedApproverID,
+		&i.KabidYanmedApprovedAt,
+		&i.Reason,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.CreatedAt,
 	)
 	return i, err
 }
@@ -130,13 +346,14 @@ INSERT INTO clinical.encounters (
     encounter_class,
     spri_number,
     esi_level,
+    diagnosis_cohort,
     airborne_precaution,
     tb_ro_active,
     consent_id
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 )
-RETURNING encounter_id, facility_id, patient_id, unit_id, dpjp_id, encounter_class, spri_number, esi_level, airborne_precaution, tb_ro_active, bed_id, consent_id, in_discharge_lounge, status, admitted_at
+RETURNING encounter_id, facility_id, patient_id, unit_id, dpjp_id, encounter_class, spri_number, esi_level, diagnosis_cohort, airborne_precaution, tb_ro_active, bed_id, consent_id, in_discharge_lounge, status, admitted_at
 `
 
 type CreateEncounterParams struct {
@@ -147,6 +364,7 @@ type CreateEncounterParams struct {
 	EncounterClass     string        `json:"encounter_class"`
 	SpriNumber         pgtype.Text   `json:"spri_number"`
 	EsiLevel           pgtype.Int2   `json:"esi_level"`
+	DiagnosisCohort    pgtype.Text   `json:"diagnosis_cohort"`
 	AirbornePrecaution bool          `json:"airborne_precaution"`
 	TbRoActive         bool          `json:"tb_ro_active"`
 	ConsentID          uuid.NullUUID `json:"consent_id"`
@@ -161,6 +379,7 @@ type CreateEncounterRow struct {
 	EncounterClass     string             `json:"encounter_class"`
 	SpriNumber         pgtype.Text        `json:"spri_number"`
 	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	DiagnosisCohort    pgtype.Text        `json:"diagnosis_cohort"`
 	AirbornePrecaution bool               `json:"airborne_precaution"`
 	TbRoActive         bool               `json:"tb_ro_active"`
 	BedID              uuid.NullUUID      `json:"bed_id"`
@@ -179,6 +398,7 @@ func (q *Queries) CreateEncounter(ctx context.Context, arg CreateEncounterParams
 		arg.EncounterClass,
 		arg.SpriNumber,
 		arg.EsiLevel,
+		arg.DiagnosisCohort,
 		arg.AirbornePrecaution,
 		arg.TbRoActive,
 		arg.ConsentID,
@@ -193,6 +413,7 @@ func (q *Queries) CreateEncounter(ctx context.Context, arg CreateEncounterParams
 		&i.EncounterClass,
 		&i.SpriNumber,
 		&i.EsiLevel,
+		&i.DiagnosisCohort,
 		&i.AirbornePrecaution,
 		&i.TbRoActive,
 		&i.BedID,
@@ -263,7 +484,7 @@ INSERT INTO core.doctor_schedule_slots (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7
 )
-RETURNING slot_id, facility_id, poly_code, doctor_id, schedule_date, session_code, quota_total, quota_used, status, hfis_ref, created_at, updated_at
+RETURNING slot_id, facility_id, poly_code, doctor_id, schedule_date, session_code, quota_total, quota_used, next_queue_number, status, hfis_ref, created_at, updated_at
 `
 
 type CreateScheduleSlotParams struct {
@@ -296,6 +517,7 @@ func (q *Queries) CreateScheduleSlot(ctx context.Context, arg CreateScheduleSlot
 		&i.SessionCode,
 		&i.QuotaTotal,
 		&i.QuotaUsed,
+		&i.NextQueueNumber,
 		&i.Status,
 		&i.HfisRef,
 		&i.CreatedAt,
@@ -559,6 +781,32 @@ func (q *Queries) GetAntrolBookingByKodeForUpdate(ctx context.Context, arg GetAn
 	return i, err
 }
 
+const getAntrolBookingPatientID = `-- name: GetAntrolBookingPatientID :one
+SELECT booking_id, patient_id, encounter_id
+FROM core.antrol_bookings
+WHERE facility_id = $1
+  AND kode_booking = $2
+LIMIT 1
+`
+
+type GetAntrolBookingPatientIDParams struct {
+	FacilityID  uuid.UUID `json:"facility_id"`
+	KodeBooking string    `json:"kode_booking"`
+}
+
+type GetAntrolBookingPatientIDRow struct {
+	BookingID   uuid.UUID     `json:"booking_id"`
+	PatientID   uuid.UUID     `json:"patient_id"`
+	EncounterID uuid.NullUUID `json:"encounter_id"`
+}
+
+func (q *Queries) GetAntrolBookingPatientID(ctx context.Context, arg GetAntrolBookingPatientIDParams) (GetAntrolBookingPatientIDRow, error) {
+	row := q.db.QueryRow(ctx, getAntrolBookingPatientID, arg.FacilityID, arg.KodeBooking)
+	var i GetAntrolBookingPatientIDRow
+	err := row.Scan(&i.BookingID, &i.PatientID, &i.EncounterID)
+	return i, err
+}
+
 const getBedByIDForUpdate = `-- name: GetBedByIDForUpdate :one
 SELECT bed_id, facility_id, room_id, ward_code, bed_code, status, decontamination_until, current_encounter_id, current_patient_id, last_occupant_was_tbro, created_at, updated_at
 FROM core.locations_beds
@@ -593,8 +841,40 @@ func (q *Queries) GetBedByIDForUpdate(ctx context.Context, arg GetBedByIDForUpda
 	return i, err
 }
 
+const getBedCurrentPatientID = `-- name: GetBedCurrentPatientID :one
+SELECT bed_id, current_patient_id, current_encounter_id, status
+FROM core.locations_beds
+WHERE facility_id = $1
+  AND bed_id = $2
+LIMIT 1
+`
+
+type GetBedCurrentPatientIDParams struct {
+	FacilityID uuid.UUID `json:"facility_id"`
+	BedID      uuid.UUID `json:"bed_id"`
+}
+
+type GetBedCurrentPatientIDRow struct {
+	BedID              uuid.UUID     `json:"bed_id"`
+	CurrentPatientID   uuid.NullUUID `json:"current_patient_id"`
+	CurrentEncounterID uuid.NullUUID `json:"current_encounter_id"`
+	Status             string        `json:"status"`
+}
+
+func (q *Queries) GetBedCurrentPatientID(ctx context.Context, arg GetBedCurrentPatientIDParams) (GetBedCurrentPatientIDRow, error) {
+	row := q.db.QueryRow(ctx, getBedCurrentPatientID, arg.FacilityID, arg.BedID)
+	var i GetBedCurrentPatientIDRow
+	err := row.Scan(
+		&i.BedID,
+		&i.CurrentPatientID,
+		&i.CurrentEncounterID,
+		&i.Status,
+	)
+	return i, err
+}
+
 const getBedRoomForUpdate = `-- name: GetBedRoomForUpdate :one
-SELECT room_id, facility_id, ward_code, room_code, max_beds, is_kris_exempt, kris_exempt_reason, is_neg_pressure_iso, cohort_policy, kris_building_porosity, kris_ventilation_6ach, kris_lighting_ok, kris_bed_adjustable, kris_bedside_cabinet, kris_temp_20_26c, kris_separation_gender_age_inf, kris_max_4_beds, kris_curtain_partition, kris_ensuite_bathroom, kris_accessible_bathroom, kris_o2_outlet, active_sex_lock, active_age_group_lock, neg_pressure_pa, created_at, updated_at
+SELECT room_id, facility_id, ward_code, room_code, max_beds, is_kris_exempt, kris_exempt_reason, is_neg_pressure_iso, cohort_policy, kris_building_porosity, kris_ventilation_6ach, kris_lighting_ok, kris_bed_adjustable, kris_bedside_cabinet, kris_temp_20_26c, kris_separation_gender_age_inf, kris_max_4_beds, kris_curtain_partition, kris_ensuite_bathroom, kris_accessible_bathroom, kris_o2_outlet, active_sex_lock, active_age_group_lock, active_diagnosis_cohort, neg_pressure_pa, created_at, updated_at
 FROM core.bed_rooms
 WHERE facility_id = $1
   AND room_id = $2
@@ -634,6 +914,7 @@ func (q *Queries) GetBedRoomForUpdate(ctx context.Context, arg GetBedRoomForUpda
 		&i.KrisO2Outlet,
 		&i.ActiveSexLock,
 		&i.ActiveAgeGroupLock,
+		&i.ActiveDiagnosisCohort,
 		&i.NegPressurePa,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -641,8 +922,44 @@ func (q *Queries) GetBedRoomForUpdate(ctx context.Context, arg GetBedRoomForUpda
 	return i, err
 }
 
+const getBedSurgeApprovalForUpdate = `-- name: GetBedSurgeApprovalForUpdate :one
+SELECT approval_id, facility_id, room_id, patient_id, diagnosis_cohort, requested_by, ppi_approver_id, ppi_approved_at, kabid_yanmed_approver_id, kabid_yanmed_approved_at, reason, consumed_at, expires_at, created_at
+FROM core.bed_surge_approvals
+WHERE facility_id = $1
+  AND approval_id = $2
+LIMIT 1
+FOR UPDATE
+`
+
+type GetBedSurgeApprovalForUpdateParams struct {
+	FacilityID uuid.UUID `json:"facility_id"`
+	ApprovalID uuid.UUID `json:"approval_id"`
+}
+
+func (q *Queries) GetBedSurgeApprovalForUpdate(ctx context.Context, arg GetBedSurgeApprovalForUpdateParams) (CoreBedSurgeApproval, error) {
+	row := q.db.QueryRow(ctx, getBedSurgeApprovalForUpdate, arg.FacilityID, arg.ApprovalID)
+	var i CoreBedSurgeApproval
+	err := row.Scan(
+		&i.ApprovalID,
+		&i.FacilityID,
+		&i.RoomID,
+		&i.PatientID,
+		&i.DiagnosisCohort,
+		&i.RequestedBy,
+		&i.PpiApproverID,
+		&i.PpiApprovedAt,
+		&i.KabidYanmedApproverID,
+		&i.KabidYanmedApprovedAt,
+		&i.Reason,
+		&i.ConsumedAt,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getEncounterByID = `-- name: GetEncounterByID :one
-SELECT encounter_id, facility_id, patient_id, unit_id, dpjp_id, encounter_class, spri_number, esi_level, airborne_precaution, tb_ro_active, bed_id, consent_id, in_discharge_lounge, status, admitted_at, discharged_at
+SELECT encounter_id, facility_id, patient_id, unit_id, dpjp_id, encounter_class, spri_number, esi_level, diagnosis_cohort, airborne_precaution, tb_ro_active, bed_id, consent_id, in_discharge_lounge, status, admitted_at, discharged_at
 FROM clinical.encounters
 WHERE facility_id = $1
   AND encounter_id = $2
@@ -663,6 +980,7 @@ type GetEncounterByIDRow struct {
 	EncounterClass     string             `json:"encounter_class"`
 	SpriNumber         pgtype.Text        `json:"spri_number"`
 	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	DiagnosisCohort    pgtype.Text        `json:"diagnosis_cohort"`
 	AirbornePrecaution bool               `json:"airborne_precaution"`
 	TbRoActive         bool               `json:"tb_ro_active"`
 	BedID              uuid.NullUUID      `json:"bed_id"`
@@ -685,6 +1003,66 @@ func (q *Queries) GetEncounterByID(ctx context.Context, arg GetEncounterByIDPara
 		&i.EncounterClass,
 		&i.SpriNumber,
 		&i.EsiLevel,
+		&i.DiagnosisCohort,
+		&i.AirbornePrecaution,
+		&i.TbRoActive,
+		&i.BedID,
+		&i.ConsentID,
+		&i.InDischargeLounge,
+		&i.Status,
+		&i.AdmittedAt,
+		&i.DischargedAt,
+	)
+	return i, err
+}
+
+const getEncounterByIDForUpdate = `-- name: GetEncounterByIDForUpdate :one
+SELECT encounter_id, facility_id, patient_id, unit_id, dpjp_id, encounter_class, spri_number, esi_level, diagnosis_cohort, airborne_precaution, tb_ro_active, bed_id, consent_id, in_discharge_lounge, status, admitted_at, discharged_at
+FROM clinical.encounters
+WHERE facility_id = $1
+  AND encounter_id = $2
+LIMIT 1
+FOR UPDATE
+`
+
+type GetEncounterByIDForUpdateParams struct {
+	FacilityID  uuid.UUID `json:"facility_id"`
+	EncounterID uuid.UUID `json:"encounter_id"`
+}
+
+type GetEncounterByIDForUpdateRow struct {
+	EncounterID        uuid.UUID          `json:"encounter_id"`
+	FacilityID         uuid.UUID          `json:"facility_id"`
+	PatientID          uuid.UUID          `json:"patient_id"`
+	UnitID             uuid.UUID          `json:"unit_id"`
+	DpjpID             uuid.UUID          `json:"dpjp_id"`
+	EncounterClass     string             `json:"encounter_class"`
+	SpriNumber         pgtype.Text        `json:"spri_number"`
+	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	DiagnosisCohort    pgtype.Text        `json:"diagnosis_cohort"`
+	AirbornePrecaution bool               `json:"airborne_precaution"`
+	TbRoActive         bool               `json:"tb_ro_active"`
+	BedID              uuid.NullUUID      `json:"bed_id"`
+	ConsentID          uuid.NullUUID      `json:"consent_id"`
+	InDischargeLounge  bool               `json:"in_discharge_lounge"`
+	Status             string             `json:"status"`
+	AdmittedAt         pgtype.Timestamptz `json:"admitted_at"`
+	DischargedAt       pgtype.Timestamptz `json:"discharged_at"`
+}
+
+func (q *Queries) GetEncounterByIDForUpdate(ctx context.Context, arg GetEncounterByIDForUpdateParams) (GetEncounterByIDForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getEncounterByIDForUpdate, arg.FacilityID, arg.EncounterID)
+	var i GetEncounterByIDForUpdateRow
+	err := row.Scan(
+		&i.EncounterID,
+		&i.FacilityID,
+		&i.PatientID,
+		&i.UnitID,
+		&i.DpjpID,
+		&i.EncounterClass,
+		&i.SpriNumber,
+		&i.EsiLevel,
+		&i.DiagnosisCohort,
 		&i.AirbornePrecaution,
 		&i.TbRoActive,
 		&i.BedID,
@@ -922,8 +1300,89 @@ func (q *Queries) GetPatientByID(ctx context.Context, arg GetPatientByIDParams) 
 	return i, err
 }
 
+const getPatientByIDForUpdate = `-- name: GetPatientByIDForUpdate :one
+SELECT patient_id, facility_id, no_rm, nik_ciphertext, nik_blind_idx, ihs_number, bpjs_card_no, full_name, birth_date, sex, merged_into_id, is_mr_x, is_unknown_identity, mother_name, mother_patient_id, phone_last4, passport_or_kitas, dinsos_letter_ref, distinguishing_marks, temp_photo_ref, airborne_precaution, tb_ro_active, tb_bta_positif, confirmed_allergies, fall_risk_high, is_dnr, created_at, updated_at
+FROM core.patients
+WHERE facility_id = $1
+  AND patient_id = $2
+LIMIT 1
+FOR UPDATE
+`
+
+type GetPatientByIDForUpdateParams struct {
+	FacilityID uuid.UUID `json:"facility_id"`
+	PatientID  uuid.UUID `json:"patient_id"`
+}
+
+type GetPatientByIDForUpdateRow struct {
+	PatientID           uuid.UUID          `json:"patient_id"`
+	FacilityID          uuid.UUID          `json:"facility_id"`
+	NoRm                string             `json:"no_rm"`
+	NikCiphertext       []byte             `json:"nik_ciphertext"`
+	NikBlindIdx         []byte             `json:"nik_blind_idx"`
+	IhsNumber           pgtype.Text        `json:"ihs_number"`
+	BpjsCardNo          pgtype.Text        `json:"bpjs_card_no"`
+	FullName            string             `json:"full_name"`
+	BirthDate           pgtype.Date        `json:"birth_date"`
+	Sex                 string             `json:"sex"`
+	MergedIntoID        uuid.NullUUID      `json:"merged_into_id"`
+	IsMrX               bool               `json:"is_mr_x"`
+	IsUnknownIdentity   bool               `json:"is_unknown_identity"`
+	MotherName          pgtype.Text        `json:"mother_name"`
+	MotherPatientID     uuid.NullUUID      `json:"mother_patient_id"`
+	PhoneLast4          pgtype.Text        `json:"phone_last4"`
+	PassportOrKitas     pgtype.Text        `json:"passport_or_kitas"`
+	DinsosLetterRef     pgtype.Text        `json:"dinsos_letter_ref"`
+	DistinguishingMarks pgtype.Text        `json:"distinguishing_marks"`
+	TempPhotoRef        pgtype.Text        `json:"temp_photo_ref"`
+	AirbornePrecaution  bool               `json:"airborne_precaution"`
+	TbRoActive          bool               `json:"tb_ro_active"`
+	TbBtaPositif        bool               `json:"tb_bta_positif"`
+	ConfirmedAllergies  []string           `json:"confirmed_allergies"`
+	FallRiskHigh        bool               `json:"fall_risk_high"`
+	IsDnr               bool               `json:"is_dnr"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt           pgtype.Timestamptz `json:"updated_at"`
+}
+
+func (q *Queries) GetPatientByIDForUpdate(ctx context.Context, arg GetPatientByIDForUpdateParams) (GetPatientByIDForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getPatientByIDForUpdate, arg.FacilityID, arg.PatientID)
+	var i GetPatientByIDForUpdateRow
+	err := row.Scan(
+		&i.PatientID,
+		&i.FacilityID,
+		&i.NoRm,
+		&i.NikCiphertext,
+		&i.NikBlindIdx,
+		&i.IhsNumber,
+		&i.BpjsCardNo,
+		&i.FullName,
+		&i.BirthDate,
+		&i.Sex,
+		&i.MergedIntoID,
+		&i.IsMrX,
+		&i.IsUnknownIdentity,
+		&i.MotherName,
+		&i.MotherPatientID,
+		&i.PhoneLast4,
+		&i.PassportOrKitas,
+		&i.DinsosLetterRef,
+		&i.DistinguishingMarks,
+		&i.TempPhotoRef,
+		&i.AirbornePrecaution,
+		&i.TbRoActive,
+		&i.TbBtaPositif,
+		&i.ConfirmedAllergies,
+		&i.FallRiskHigh,
+		&i.IsDnr,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getScheduleSlotForUpdate = `-- name: GetScheduleSlotForUpdate :one
-SELECT slot_id, facility_id, poly_code, doctor_id, schedule_date, session_code, quota_total, quota_used, status, hfis_ref, created_at, updated_at
+SELECT slot_id, facility_id, poly_code, doctor_id, schedule_date, session_code, quota_total, quota_used, next_queue_number, status, hfis_ref, created_at, updated_at
 FROM core.doctor_schedule_slots
 WHERE facility_id = $1
   AND slot_id = $2
@@ -948,6 +1407,7 @@ func (q *Queries) GetScheduleSlotForUpdate(ctx context.Context, arg GetScheduleS
 		&i.SessionCode,
 		&i.QuotaTotal,
 		&i.QuotaUsed,
+		&i.NextQueueNumber,
 		&i.Status,
 		&i.HfisRef,
 		&i.CreatedAt,
@@ -1640,59 +2100,6 @@ func (q *Queries) ListActiveEncountersByPatient(ctx context.Context, arg ListAct
 	return items, nil
 }
 
-const listActivePatientsForProbabilisticMatch = `-- name: ListActivePatientsForProbabilisticMatch :many
-SELECT patient_id, facility_id, no_rm, full_name, birth_date, sex, mother_name, phone_last4, airborne_precaution, tb_ro_active
-FROM core.patients
-WHERE facility_id = $1
-  AND merged_into_id IS NULL
-ORDER BY created_at DESC
-LIMIT 500
-`
-
-type ListActivePatientsForProbabilisticMatchRow struct {
-	PatientID          uuid.UUID   `json:"patient_id"`
-	FacilityID         uuid.UUID   `json:"facility_id"`
-	NoRm               string      `json:"no_rm"`
-	FullName           string      `json:"full_name"`
-	BirthDate          pgtype.Date `json:"birth_date"`
-	Sex                string      `json:"sex"`
-	MotherName         pgtype.Text `json:"mother_name"`
-	PhoneLast4         pgtype.Text `json:"phone_last4"`
-	AirbornePrecaution bool        `json:"airborne_precaution"`
-	TbRoActive         bool        `json:"tb_ro_active"`
-}
-
-func (q *Queries) ListActivePatientsForProbabilisticMatch(ctx context.Context, facilityID uuid.UUID) ([]ListActivePatientsForProbabilisticMatchRow, error) {
-	rows, err := q.db.Query(ctx, listActivePatientsForProbabilisticMatch, facilityID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListActivePatientsForProbabilisticMatchRow
-	for rows.Next() {
-		var i ListActivePatientsForProbabilisticMatchRow
-		if err := rows.Scan(
-			&i.PatientID,
-			&i.FacilityID,
-			&i.NoRm,
-			&i.FullName,
-			&i.BirthDate,
-			&i.Sex,
-			&i.MotherName,
-			&i.PhoneLast4,
-			&i.AirbornePrecaution,
-			&i.TbRoActive,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listAllEncounterIDsByPatient = `-- name: ListAllEncounterIDsByPatient :many
 SELECT encounter_id
 FROM clinical.encounters
@@ -1780,7 +2187,7 @@ func (q *Queries) ListAntrolTaskEventsByBooking(ctx context.Context, arg ListAnt
 }
 
 const listBedRoomsByFacility = `-- name: ListBedRoomsByFacility :many
-SELECT room_id, facility_id, ward_code, room_code, max_beds, is_kris_exempt, kris_exempt_reason, is_neg_pressure_iso, cohort_policy, kris_building_porosity, kris_ventilation_6ach, kris_lighting_ok, kris_bed_adjustable, kris_bedside_cabinet, kris_temp_20_26c, kris_separation_gender_age_inf, kris_max_4_beds, kris_curtain_partition, kris_ensuite_bathroom, kris_accessible_bathroom, kris_o2_outlet, active_sex_lock, active_age_group_lock, neg_pressure_pa, created_at, updated_at
+SELECT room_id, facility_id, ward_code, room_code, max_beds, is_kris_exempt, kris_exempt_reason, is_neg_pressure_iso, cohort_policy, kris_building_porosity, kris_ventilation_6ach, kris_lighting_ok, kris_bed_adjustable, kris_bedside_cabinet, kris_temp_20_26c, kris_separation_gender_age_inf, kris_max_4_beds, kris_curtain_partition, kris_ensuite_bathroom, kris_accessible_bathroom, kris_o2_outlet, active_sex_lock, active_age_group_lock, active_diagnosis_cohort, neg_pressure_pa, created_at, updated_at
 FROM core.bed_rooms
 WHERE facility_id = $1
 ORDER BY ward_code ASC, room_code ASC
@@ -1819,6 +2226,7 @@ func (q *Queries) ListBedRoomsByFacility(ctx context.Context, facilityID uuid.UU
 			&i.KrisO2Outlet,
 			&i.ActiveSexLock,
 			&i.ActiveAgeGroupLock,
+			&i.ActiveDiagnosisCohort,
 			&i.NegPressurePa,
 			&i.CreatedAt,
 			&i.UpdatedAt,
@@ -1983,6 +2391,81 @@ func (q *Queries) ListOccupiedPatientsInRoom(ctx context.Context, arg ListOccupi
 	return items, nil
 }
 
+const listProbabilisticCandidates = `-- name: ListProbabilisticCandidates :many
+SELECT patient_id, facility_id, no_rm, full_name, birth_date, sex, mother_name, phone_last4, airborne_precaution, tb_ro_active
+FROM core.patients
+WHERE facility_id = $1
+  AND merged_into_id IS NULL
+  AND (
+    ($2::boolean AND birth_date = $3::date)
+    OR (nullif($4::text, '') IS NOT NULL AND phone_last4 = $4::text)
+    OR (
+      nullif($5::text, '') IS NOT NULL
+      AND left(lower(regexp_replace(full_name, '^(tn|ny|nn|sdr|dr|drg|by|h|hj)\.?\s+', '', 'i')), 2) = $5::text
+    )
+  )
+ORDER BY created_at DESC
+LIMIT 2000
+`
+
+type ListProbabilisticCandidatesParams struct {
+	FacilityID   uuid.UUID   `json:"facility_id"`
+	HasBirthDate bool        `json:"has_birth_date"`
+	BirthDate    pgtype.Date `json:"birth_date"`
+	PhoneLast4   string      `json:"phone_last4"`
+	NamePrefix2  string      `json:"name_prefix2"`
+}
+
+type ListProbabilisticCandidatesRow struct {
+	PatientID          uuid.UUID   `json:"patient_id"`
+	FacilityID         uuid.UUID   `json:"facility_id"`
+	NoRm               string      `json:"no_rm"`
+	FullName           string      `json:"full_name"`
+	BirthDate          pgtype.Date `json:"birth_date"`
+	Sex                string      `json:"sex"`
+	MotherName         pgtype.Text `json:"mother_name"`
+	PhoneLast4         pgtype.Text `json:"phone_last4"`
+	AirbornePrecaution bool        `json:"airborne_precaution"`
+	TbRoActive         bool        `json:"tb_ro_active"`
+}
+
+func (q *Queries) ListProbabilisticCandidates(ctx context.Context, arg ListProbabilisticCandidatesParams) ([]ListProbabilisticCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listProbabilisticCandidates,
+		arg.FacilityID,
+		arg.HasBirthDate,
+		arg.BirthDate,
+		arg.PhoneLast4,
+		arg.NamePrefix2,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListProbabilisticCandidatesRow
+	for rows.Next() {
+		var i ListProbabilisticCandidatesRow
+		if err := rows.Scan(
+			&i.PatientID,
+			&i.FacilityID,
+			&i.NoRm,
+			&i.FullName,
+			&i.BirthDate,
+			&i.Sex,
+			&i.MotherName,
+			&i.PhoneLast4,
+			&i.AirbornePrecaution,
+			&i.TbRoActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markBookingRescheduleRequired = `-- name: MarkBookingRescheduleRequired :one
 UPDATE core.antrol_bookings
 SET status = 'RESCHEDULE_REQUIRED',
@@ -2015,6 +2498,7 @@ UPDATE clinical.encounters
 SET consent_id = $3
 WHERE facility_id = $1
   AND encounter_id = $2
+  AND patient_id = $4
 RETURNING encounter_id, consent_id
 `
 
@@ -2022,6 +2506,7 @@ type MarkEncounterConsentParams struct {
 	FacilityID  uuid.UUID     `json:"facility_id"`
 	EncounterID uuid.UUID     `json:"encounter_id"`
 	ConsentID   uuid.NullUUID `json:"consent_id"`
+	PatientID   uuid.UUID     `json:"patient_id"`
 }
 
 type MarkEncounterConsentRow struct {
@@ -2030,7 +2515,12 @@ type MarkEncounterConsentRow struct {
 }
 
 func (q *Queries) MarkEncounterConsent(ctx context.Context, arg MarkEncounterConsentParams) (MarkEncounterConsentRow, error) {
-	row := q.db.QueryRow(ctx, markEncounterConsent, arg.FacilityID, arg.EncounterID, arg.ConsentID)
+	row := q.db.QueryRow(ctx, markEncounterConsent,
+		arg.FacilityID,
+		arg.EncounterID,
+		arg.ConsentID,
+		arg.PatientID,
+	)
 	var i MarkEncounterConsentRow
 	err := row.Scan(&i.EncounterID, &i.ConsentID)
 	return i, err
@@ -2045,6 +2535,90 @@ func (q *Queries) NextNoRMSeq(ctx context.Context) (int64, error) {
 	var seq_val int64
 	err := row.Scan(&seq_val)
 	return seq_val, err
+}
+
+const reassignAntrolBookingsPatientByEncounterIDs = `-- name: ReassignAntrolBookingsPatientByEncounterIDs :many
+UPDATE core.antrol_bookings
+SET patient_id = $3,
+    updated_at = now()
+WHERE facility_id = $1
+  AND patient_id = $2
+  AND encounter_id = ANY($4::uuid[])
+RETURNING booking_id
+`
+
+type ReassignAntrolBookingsPatientByEncounterIDsParams struct {
+	FacilityID  uuid.UUID   `json:"facility_id"`
+	PatientID   uuid.UUID   `json:"patient_id"`
+	PatientID_2 uuid.UUID   `json:"patient_id_2"`
+	Column4     []uuid.UUID `json:"column_4"`
+}
+
+func (q *Queries) ReassignAntrolBookingsPatientByEncounterIDs(ctx context.Context, arg ReassignAntrolBookingsPatientByEncounterIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, reassignAntrolBookingsPatientByEncounterIDs,
+		arg.FacilityID,
+		arg.PatientID,
+		arg.PatientID_2,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var booking_id uuid.UUID
+		if err := rows.Scan(&booking_id); err != nil {
+			return nil, err
+		}
+		items = append(items, booking_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reassignBedsPatientByEncounterIDs = `-- name: ReassignBedsPatientByEncounterIDs :many
+UPDATE core.locations_beds
+SET current_patient_id = $3,
+    updated_at = now()
+WHERE facility_id = $1
+  AND current_patient_id = $2
+  AND current_encounter_id = ANY($4::uuid[])
+RETURNING bed_id
+`
+
+type ReassignBedsPatientByEncounterIDsParams struct {
+	FacilityID         uuid.UUID     `json:"facility_id"`
+	CurrentPatientID   uuid.NullUUID `json:"current_patient_id"`
+	CurrentPatientID_2 uuid.NullUUID `json:"current_patient_id_2"`
+	Column4            []uuid.UUID   `json:"column_4"`
+}
+
+func (q *Queries) ReassignBedsPatientByEncounterIDs(ctx context.Context, arg ReassignBedsPatientByEncounterIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, reassignBedsPatientByEncounterIDs,
+		arg.FacilityID,
+		arg.CurrentPatientID,
+		arg.CurrentPatientID_2,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var bed_id uuid.UUID
+		if err := rows.Scan(&bed_id); err != nil {
+			return nil, err
+		}
+		items = append(items, bed_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const reassignEncountersByIDs = `-- name: ReassignEncountersByIDs :many
@@ -2086,6 +2660,58 @@ func (q *Queries) ReassignEncountersByIDs(ctx context.Context, arg ReassignEncou
 		return nil, err
 	}
 	return items, nil
+}
+
+const reassignGeneralConsentsPatientByEncounterIDs = `-- name: ReassignGeneralConsentsPatientByEncounterIDs :many
+UPDATE core.general_consents
+SET patient_id = $3
+WHERE facility_id = $1
+  AND patient_id = $2
+  AND encounter_id = ANY($4::uuid[])
+RETURNING consent_id
+`
+
+type ReassignGeneralConsentsPatientByEncounterIDsParams struct {
+	FacilityID  uuid.UUID   `json:"facility_id"`
+	PatientID   uuid.UUID   `json:"patient_id"`
+	PatientID_2 uuid.UUID   `json:"patient_id_2"`
+	Column4     []uuid.UUID `json:"column_4"`
+}
+
+func (q *Queries) ReassignGeneralConsentsPatientByEncounterIDs(ctx context.Context, arg ReassignGeneralConsentsPatientByEncounterIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, reassignGeneralConsentsPatientByEncounterIDs,
+		arg.FacilityID,
+		arg.PatientID,
+		arg.PatientID_2,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var consent_id uuid.UUID
+		if err := rows.Scan(&consent_id); err != nil {
+			return nil, err
+		}
+		items = append(items, consent_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setEMPILineageReassignContext = `-- name: SetEMPILineageReassignContext :one
+SELECT set_config('app.empi_lineage_reassign', 'true', true)::text AS configured
+`
+
+func (q *Queries) SetEMPILineageReassignContext(ctx context.Context) (string, error) {
+	row := q.db.QueryRow(ctx, setEMPILineageReassignContext)
+	var configured string
+	err := row.Scan(&configured)
+	return configured, err
 }
 
 const setPatientMergedInto = `-- name: SetPatientMergedInto :one
@@ -2281,24 +2907,27 @@ const updateBedRoomLocks = `-- name: UpdateBedRoomLocks :one
 UPDATE core.bed_rooms
 SET active_sex_lock = $3,
     active_age_group_lock = $4,
+    active_diagnosis_cohort = $5,
     updated_at = now()
 WHERE facility_id = $1
   AND room_id = $2
-RETURNING room_id, active_sex_lock, active_age_group_lock, updated_at
+RETURNING room_id, active_sex_lock, active_age_group_lock, active_diagnosis_cohort, updated_at
 `
 
 type UpdateBedRoomLocksParams struct {
-	FacilityID         uuid.UUID   `json:"facility_id"`
-	RoomID             uuid.UUID   `json:"room_id"`
-	ActiveSexLock      pgtype.Text `json:"active_sex_lock"`
-	ActiveAgeGroupLock pgtype.Text `json:"active_age_group_lock"`
+	FacilityID            uuid.UUID   `json:"facility_id"`
+	RoomID                uuid.UUID   `json:"room_id"`
+	ActiveSexLock         pgtype.Text `json:"active_sex_lock"`
+	ActiveAgeGroupLock    pgtype.Text `json:"active_age_group_lock"`
+	ActiveDiagnosisCohort pgtype.Text `json:"active_diagnosis_cohort"`
 }
 
 type UpdateBedRoomLocksRow struct {
-	RoomID             uuid.UUID          `json:"room_id"`
-	ActiveSexLock      pgtype.Text        `json:"active_sex_lock"`
-	ActiveAgeGroupLock pgtype.Text        `json:"active_age_group_lock"`
-	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	RoomID                uuid.UUID          `json:"room_id"`
+	ActiveSexLock         pgtype.Text        `json:"active_sex_lock"`
+	ActiveAgeGroupLock    pgtype.Text        `json:"active_age_group_lock"`
+	ActiveDiagnosisCohort pgtype.Text        `json:"active_diagnosis_cohort"`
+	UpdatedAt             pgtype.Timestamptz `json:"updated_at"`
 }
 
 func (q *Queries) UpdateBedRoomLocks(ctx context.Context, arg UpdateBedRoomLocksParams) (UpdateBedRoomLocksRow, error) {
@@ -2307,12 +2936,14 @@ func (q *Queries) UpdateBedRoomLocks(ctx context.Context, arg UpdateBedRoomLocks
 		arg.RoomID,
 		arg.ActiveSexLock,
 		arg.ActiveAgeGroupLock,
+		arg.ActiveDiagnosisCohort,
 	)
 	var i UpdateBedRoomLocksRow
 	err := row.Scan(
 		&i.RoomID,
 		&i.ActiveSexLock,
 		&i.ActiveAgeGroupLock,
+		&i.ActiveDiagnosisCohort,
 		&i.UpdatedAt,
 	)
 	return i, err
@@ -2363,6 +2994,40 @@ func (q *Queries) UpdateEncounterBed(ctx context.Context, arg UpdateEncounterBed
 	return i, err
 }
 
+const updateEncounterStatus = `-- name: UpdateEncounterStatus :one
+UPDATE clinical.encounters
+SET status = $3,
+    discharged_at = $4
+WHERE facility_id = $1
+  AND encounter_id = $2
+RETURNING encounter_id, status, discharged_at
+`
+
+type UpdateEncounterStatusParams struct {
+	FacilityID   uuid.UUID          `json:"facility_id"`
+	EncounterID  uuid.UUID          `json:"encounter_id"`
+	Status       string             `json:"status"`
+	DischargedAt pgtype.Timestamptz `json:"discharged_at"`
+}
+
+type UpdateEncounterStatusRow struct {
+	EncounterID  uuid.UUID          `json:"encounter_id"`
+	Status       string             `json:"status"`
+	DischargedAt pgtype.Timestamptz `json:"discharged_at"`
+}
+
+func (q *Queries) UpdateEncounterStatus(ctx context.Context, arg UpdateEncounterStatusParams) (UpdateEncounterStatusRow, error) {
+	row := q.db.QueryRow(ctx, updateEncounterStatus,
+		arg.FacilityID,
+		arg.EncounterID,
+		arg.Status,
+		arg.DischargedAt,
+	)
+	var i UpdateEncounterStatusRow
+	err := row.Scan(&i.EncounterID, &i.Status, &i.DischargedAt)
+	return i, err
+}
+
 const updatePatientAirborneFlag = `-- name: UpdatePatientAirborneFlag :one
 UPDATE core.patients
 SET airborne_precaution = $3,
@@ -2388,42 +3053,6 @@ func (q *Queries) UpdatePatientAirborneFlag(ctx context.Context, arg UpdatePatie
 	row := q.db.QueryRow(ctx, updatePatientAirborneFlag, arg.FacilityID, arg.PatientID, arg.AirbornePrecaution)
 	var i UpdatePatientAirborneFlagRow
 	err := row.Scan(&i.PatientID, &i.AirbornePrecaution, &i.UpdatedAt)
-	return i, err
-}
-
-const updateScheduleSlotQuotaUsed = `-- name: UpdateScheduleSlotQuotaUsed :one
-UPDATE core.doctor_schedule_slots
-SET quota_used = $3,
-    updated_at = now()
-WHERE facility_id = $1
-  AND slot_id = $2
-RETURNING slot_id, quota_total, quota_used, status, updated_at
-`
-
-type UpdateScheduleSlotQuotaUsedParams struct {
-	FacilityID uuid.UUID `json:"facility_id"`
-	SlotID     uuid.UUID `json:"slot_id"`
-	QuotaUsed  int32     `json:"quota_used"`
-}
-
-type UpdateScheduleSlotQuotaUsedRow struct {
-	SlotID     uuid.UUID          `json:"slot_id"`
-	QuotaTotal int32              `json:"quota_total"`
-	QuotaUsed  int32              `json:"quota_used"`
-	Status     string             `json:"status"`
-	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
-}
-
-func (q *Queries) UpdateScheduleSlotQuotaUsed(ctx context.Context, arg UpdateScheduleSlotQuotaUsedParams) (UpdateScheduleSlotQuotaUsedRow, error) {
-	row := q.db.QueryRow(ctx, updateScheduleSlotQuotaUsed, arg.FacilityID, arg.SlotID, arg.QuotaUsed)
-	var i UpdateScheduleSlotQuotaUsedRow
-	err := row.Scan(
-		&i.SlotID,
-		&i.QuotaTotal,
-		&i.QuotaUsed,
-		&i.Status,
-		&i.UpdatedAt,
-	)
 	return i, err
 }
 

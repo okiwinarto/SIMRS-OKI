@@ -120,7 +120,7 @@ export function AntrolQueueBoard({
       const result = await api.checkinAntrol({
         slot_id: selectedSlot.slot_id,
         patient_id: activePatient.patient_id,
-        encounter_class: 'RAWAT_JALAN',
+        encounter_class: 'RJ',
         unit_id: selectedSlot.unit_id,
         dpjp_id: selectedSlot.dpjp_id,
         channel,
@@ -307,7 +307,7 @@ export function AntrolQueueBoard({
                   value={exceptionReason}
                   onChange={(e) => setExceptionReason(e.target.value)}
                   placeholder="Pasien gawat / kondisi jari tidak terbaca"
-                  className="mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  className="mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 />
               </div>
               <div>
@@ -320,7 +320,7 @@ export function AntrolQueueBoard({
                   value={supervisorId}
                   onChange={(e) => setSupervisorId(e.target.value)}
                   placeholder="UUID pengawas loket"
-                  className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 />
               </div>
             </div>
@@ -329,7 +329,7 @@ export function AntrolQueueBoard({
           <button
             type="submit"
             disabled={busy || !activePatient}
-            className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50"
+            className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-3 py-2 text-xs font-bold text-[var(--text-on-accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
           >
             Terbitkan Kode Booking &amp; Antrean Atomic
           </button>
@@ -374,7 +374,7 @@ export function AntrolQueueBoard({
                   type="text"
                   value={taskTimestampIso}
                   onChange={(e) => setTaskTimestampIso(e.target.value)}
-                  className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+                  className="clinical-num mt-1 w-full rounded border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                 />
               </div>
               <div className="flex items-end justify-between gap-2 rounded border border-[var(--border-hairline)] bg-[var(--bg-rail)] px-3 py-1.5 text-xs">
@@ -387,8 +387,10 @@ export function AntrolQueueBoard({
               {ANTROL_TASKS.map((step) => {
                 const recordedAt = recordedTasks[step.task_id];
                 const isSkippedNoRx = !booking.has_prescription && step.task_id >= 6;
+                const isBookingActive =
+                  booking.status === 'BOOKED' || booking.status === 'IN_SERVICE';
                 const isNextStep =
-                  booking.status === 'ACTIVE' &&
+                  isBookingActive &&
                   step.task_id === booking.last_task_id + 1 &&
                   !isSkippedNoRx;
 
@@ -417,7 +419,7 @@ export function AntrolQueueBoard({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleRecordTask(step.task_id)}
-                        className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-bold text-[var(--text-on-accent)]"
+                        className="rounded border border-[var(--accent-primary)] bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-bold text-[var(--text-on-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
                       >
                         Catat Task {step.task_id}
                       </button>
@@ -427,12 +429,12 @@ export function AntrolQueueBoard({
               })}
             </ol>
 
-            {booking.status === 'ACTIVE' ? (
+            {booking.status === 'BOOKED' || booking.status === 'IN_SERVICE' ? (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleRecordTask(99)}
-                className="rounded border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-3 py-1.5 text-xs font-bold text-[var(--sev-critical-fg)]"
+                className="rounded border border-[var(--sev-critical-border)] bg-[var(--sev-critical-bg)] px-3 py-1.5 text-xs font-bold text-[var(--sev-critical-fg)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]"
               >
                 Batalkan Antrean (Task 99)
               </button>

@@ -244,4 +244,43 @@ func TestAntrolLiveValkeyAndPG18ConcurrencyAndTasks(t *testing.T) {
 		require.Equal(t, "whatsapp.antrol.doctor_leave_reschedule.v1", eventType)
 		_ = bkLeaveTarget
 	}
+
+	// Regression for C3: concurrent DB failures with Valkey DECR never collide on queue_number or poison future bookings
+	slotComp, err := svc.CreateScheduleSlot(ctx, fac.FacilityID, actorID, antrol.CreateSlotRequest{
+		PolyCode:     "PARU-COMP",
+		DoctorID:     docID,
+		ScheduleDate: baseTime.AddDate(0, 0, 5), // advance booking > 48h verifies dynamic TTL
+		SessionCode:  "SORE-" + suf,
+		QuotaTotal:   3,
+		HFISRef:      "HFIS-COMP-01",
+	})
+	require.NoError(t, err)
+
+	// 1) Unknown patient triggers DB failure + Valkey DECR rollback
+	_, failErr := svc.BookOmnichannelSlot(ctx, fac.FacilityID, actorID, antrol.BookSlotRequest{
+		SlotID:          slotComp.SlotID,
+		PatientID:       uuid.Must(uuid.NewV7()),
+		Channel:         antrol.ChannelMobileJKN,
+		BiometricMethod: antrol.BioFrista,
+	})
+	require.Error(t, failErr)
+
+	// 2) Full quota (3) subsequent bookings still succeed monotonically without 23505 collision!
+	for i := 0; i < 3; i++ {
+		okBk, bErr := svc.BookOmnichannelSlot(ctx, fac.FacilityID, actorID, antrol.BookSlotRequest{
+			SlotID:          slotComp.SlotID,
+			PatientID:       patientIDs[12+i],
+			Channel:         antrol.ChannelMobileJKN,
+			BiometricMethod: antrol.BioFrista,
+		})
+		require.NoError(t, bErr)
+		require.Equal(t, int32(i+1), okBk.QueueNumber)
+	}
+	_, overErr := svc.BookOmnichannelSlot(ctx, fac.FacilityID, actorID, antrol.BookSlotRequest{
+		SlotID:          slotComp.SlotID,
+		PatientID:       patientIDs[15],
+		Channel:         antrol.ChannelMobileJKN,
+		BiometricMethod: antrol.BioFrista,
+	})
+	require.ErrorIs(t, overErr, antrol.ErrQuotaExhausted)
 }

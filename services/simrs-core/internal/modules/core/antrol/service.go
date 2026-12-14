@@ -185,10 +185,21 @@ func (s *Service) BookOmnichannelSlot(ctx context.Context, facilityID, actorID u
 		hasRx = *req.HasPrescription
 	}
 
+	encClass := strings.ToUpper(strings.TrimSpace(req.EncounterClass))
+	if encClass == "" {
+		encClass = "RJ"
+	}
+	switch encClass {
+	case "IGD", "RJ", "RI", "ICU", "IBS", "VK", "HOME_CARE":
+	default:
+		return BookingResult{}, fmt.Errorf("%w: encounter_class %q tidak sah", ErrInvalidAntrolInput, encClass)
+	}
+
 	// Phase 1: Quick read of slot quota/status without holding DB row locks during Valkey distributed lock acquisition.
-	var slotQuotaTotal int32
+	var slotQuotaTotal, slotQuotaUsed int32
 	var slotStatus string
 	var slotDPJP uuid.UUID
+	var slotDate time.Time
 	err = db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
 		slot, gErr := sqlcgen.New(tx).GetScheduleSlotForUpdate(ctx, sqlcgen.GetScheduleSlotForUpdateParams{
 			FacilityID: facilityID,
@@ -198,8 +209,10 @@ func (s *Service) BookOmnichannelSlot(ctx context.Context, facilityID, actorID u
 			return gErr
 		}
 		slotQuotaTotal = slot.QuotaTotal
+		slotQuotaUsed = slot.QuotaUsed
 		slotStatus = slot.Status
 		slotDPJP = slot.DoctorID
+		slotDate = slot.ScheduleDate.Time.UTC()
 		return nil
 	})
 	if err != nil {
@@ -209,13 +222,20 @@ func (s *Service) BookOmnichannelSlot(ctx context.Context, facilityID, actorID u
 		return BookingResult{}, ErrScheduleClosed
 	}
 
-	// Phase 2: Distributed atomic Valkey Lua slot lock (race-free across all 6 channels).
-	queueNum, err := s.locker.AcquireSlot(ctx, facilityID, req.SlotID, slotQuotaTotal)
-	if err != nil {
+	now := s.nowFn().UTC()
+	ttlSec := minSlotTTLSeconds
+	if !slotDate.IsZero() {
+		if delta := int64(slotDate.Add(48 * time.Hour).Sub(now).Seconds()); delta > ttlSec {
+			ttlSec = delta
+		}
+	}
+
+	// Phase 2: Distributed atomic Valkey Lua capacity gate (decoupled from PG queue_number).
+	if _, err = s.locker.AcquireSlot(ctx, facilityID, req.SlotID, slotQuotaTotal, slotQuotaUsed, ttlSec); err != nil {
 		return BookingResult{}, err
 	}
 
-	// Compensate Valkey counter automatically if DB persistence fails.
+	// Compensate Valkey capacity automatically if DB persistence fails.
 	committed := false
 	defer func() {
 		if !committed {
@@ -223,12 +243,7 @@ func (s *Service) BookOmnichannelSlot(ctx context.Context, facilityID, actorID u
 		}
 	}()
 
-	now := s.nowFn().UTC()
 	screening := empi.EvaluateFrontDoorScreening(req.CoughScreening)
-	encClass := strings.ToUpper(strings.TrimSpace(req.EncounterClass))
-	if encClass == "" {
-		encClass = "RJ"
-	}
 	unitID := req.UnitID
 	if unitID == uuid.Nil {
 		unitID = req.SlotID
@@ -239,7 +254,6 @@ func (s *Service) BookOmnichannelSlot(ctx context.Context, facilityID, actorID u
 	}
 
 	idHex := strings.ToUpper(strings.ReplaceAll(uuid.Must(uuid.NewV7()).String(), "-", ""))
-	kodeBooking := fmt.Sprintf("RS-%s-%04d", idHex[len(idHex)-10:], queueNum)
 	var out BookingResult
 
 	txErr := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID, ActorID: actorID}, func(ctx context.Context, tx pgx.Tx) error {
@@ -257,13 +271,22 @@ func (s *Service) BookOmnichannelSlot(ctx context.Context, facilityID, actorID u
 		if slot.QuotaUsed >= slot.QuotaTotal {
 			return ErrQuotaExhausted
 		}
+		// Monotonic queue_number assigned exclusively inside locked TX; failed attempts never poison future numbers.
+		queueNum := slot.NextQueueNumber + 1
+		kodeBooking := fmt.Sprintf("RS-%s-%04d", idHex[len(idHex)-10:], queueNum)
 
 		pat, pErr := q.GetPatientByID(ctx, sqlcgen.GetPatientByIDParams{
 			FacilityID: facilityID,
 			PatientID:  req.PatientID,
 		})
 		if pErr != nil {
+			if errors.Is(pErr, pgx.ErrNoRows) {
+				return fmt.Errorf("%w: pasien tidak ditemukan di fasilitas aktif", ErrInvalidAntrolInput)
+			}
 			return pErr
+		}
+		if pat.MergedIntoID.Valid {
+			return fmt.Errorf("%w: pasien telah digabungkan ke profil aktif lain; gunakan profil target", ErrInvalidAntrolInput)
 		}
 		effectiveAirborne := pat.AirbornePrecaution || screening.AirbornePrecaution || pat.TbRoActive || pat.TbBtaPositif
 		waitingZone := screening.WaitingZone
@@ -293,10 +316,11 @@ func (s *Service) BookOmnichannelSlot(ctx context.Context, facilityID, actorID u
 			return eErr
 		}
 
-		if _, qErr := q.UpdateScheduleSlotQuotaUsed(ctx, sqlcgen.UpdateScheduleSlotQuotaUsedParams{
-			FacilityID: facilityID,
-			SlotID:     req.SlotID,
-			QuotaUsed:  slot.QuotaUsed + 1,
+		if _, qErr := q.AdvanceScheduleSlotCounters(ctx, sqlcgen.AdvanceScheduleSlotCountersParams{
+			FacilityID:      facilityID,
+			SlotID:          req.SlotID,
+			QuotaUsed:       slot.QuotaUsed + 1,
+			NextQueueNumber: queueNum,
 		}); qErr != nil {
 			return qErr
 		}
@@ -486,6 +510,29 @@ func (s *Service) RecordTaskProgress(ctx context.Context, facilityID, actorID uu
 		return nil
 	})
 	return out, txErr
+}
+
+// GetBookingPatientID resolves the patient owning a booking for mandatory X-Context-Patient-Id validation.
+func (s *Service) GetBookingPatientID(ctx context.Context, facilityID uuid.UUID, kodeBooking string) (uuid.UUID, error) {
+	if s == nil || s.pool == nil || facilityID == uuid.Nil || strings.TrimSpace(kodeBooking) == "" {
+		return uuid.Nil, ErrInvalidAntrolInput
+	}
+	var patID uuid.UUID
+	err := db.WithTenantTx(ctx, s.pool, db.TenantContext{FacilityID: facilityID}, func(ctx context.Context, tx pgx.Tx) error {
+		row, gErr := sqlcgen.New(tx).GetAntrolBookingPatientID(ctx, sqlcgen.GetAntrolBookingPatientIDParams{
+			FacilityID:  facilityID,
+			KodeBooking: strings.TrimSpace(kodeBooking),
+		})
+		if gErr != nil {
+			if errors.Is(gErr, pgx.ErrNoRows) {
+				return ErrBookingNotFound
+			}
+			return gErr
+		}
+		patID = row.PatientID
+		return nil
+	})
+	return patID, err
 }
 
 func (s *Service) CancelScheduleDoctorLeave(ctx context.Context, facilityID, actorID, slotID uuid.UUID, reason string) (DoctorLeaveResult, error) {

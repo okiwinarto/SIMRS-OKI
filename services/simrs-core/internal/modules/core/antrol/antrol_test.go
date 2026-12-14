@@ -29,7 +29,7 @@ func TestInMemorySlotLockerConcurrentAtomicQuota(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			num, err := locker.AcquireSlot(context.Background(), facID, slotID, quota)
+			num, err := locker.AcquireSlot(context.Background(), facID, slotID, quota, 0, 172800)
 			if err == nil {
 				successCount.Add(1)
 				mu.Lock()
@@ -47,7 +47,7 @@ func TestInMemorySlotLockerConcurrentAtomicQuota(t *testing.T) {
 
 	// Release 1 slot allows exactly 1 more acquisition
 	require.NoError(t, locker.ReleaseSlot(context.Background(), facID, slotID))
-	next, err := locker.AcquireSlot(context.Background(), facID, slotID, quota)
+	next, err := locker.AcquireSlot(context.Background(), facID, slotID, quota, 0, 172800)
 	require.NoError(t, err)
 	require.Equal(t, int32(4), next)
 }

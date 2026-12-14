@@ -12,29 +12,37 @@ import (
 	"github.com/valkey-io/valkey-go"
 )
 
-const slotTTLSeconds = "172800" // 48 hours
+const minSlotTTLSeconds int64 = 172800 // minimum 48 hours
 
 var ErrQuotaExhausted = errors.New("kuota antrean sesi dokter telah penuh")
 
-// SlotQuotaLocker provides atomic queue number allocation across all omnichannel booking sources.
+// SlotQuotaLocker provides atomic distributed capacity gating across all omnichannel booking sources.
 type SlotQuotaLocker interface {
-	AcquireSlot(ctx context.Context, facilityID, slotID uuid.UUID, quotaTotal int32) (int32, error)
+	AcquireSlot(ctx context.Context, facilityID, slotID uuid.UUID, quotaTotal, seedUsed int32, ttlSeconds int64) (int32, error)
 	ReleaseSlot(ctx context.Context, facilityID, slotID uuid.UUID) error
 }
 
 var (
 	acquireSlotLua = valkey.NewLuaScript(`
-local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
+local key = KEYS[1]
 local limit = tonumber(ARGV[1])
+local seed = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+if ttl < 172800 then
+  ttl = 172800
+end
+if redis.call('EXISTS', key) == 0 then
+  redis.call('SET', key, seed, 'EX', ttl)
+elseif redis.call('TTL', key) < ttl then
+  redis.call('EXPIRE', key, ttl)
+end
+local cur = tonumber(redis.call('GET', key) or '0')
 if cur >= limit then
   return 0
 end
-local nxt = redis.call('INCR', KEYS[1])
-if nxt == 1 then
-  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
-end
+local nxt = redis.call('INCR', key)
 if nxt > limit then
-  redis.call('DECR', KEYS[1])
+  redis.call('DECR', key)
   return 0
 end
 return nxt
@@ -83,14 +91,21 @@ func slotKey(facilityID, slotID uuid.UUID) string {
 	return "simrs:slot:" + facilityID.String() + ":" + slotID.String()
 }
 
-// AcquireSlot atomically claims queue_number (1..quotaTotal) or returns ErrQuotaExhausted.
-func (v *ValkeySlotLocker) AcquireSlot(ctx context.Context, facilityID, slotID uuid.UUID, quotaTotal int32) (int32, error) {
+// AcquireSlot atomically claims one capacity token (1..quotaTotal) or returns ErrQuotaExhausted.
+func (v *ValkeySlotLocker) AcquireSlot(ctx context.Context, facilityID, slotID uuid.UUID, quotaTotal, seedUsed int32, ttlSeconds int64) (int32, error) {
 	if v == nil || v.client == nil || facilityID == uuid.Nil || slotID == uuid.Nil || quotaTotal <= 0 {
 		return 0, ErrQuotaExhausted
 	}
+	if seedUsed < 0 {
+		seedUsed = 0
+	}
+	if ttlSeconds < minSlotTTLSeconds {
+		ttlSeconds = minSlotTTLSeconds
+	}
 	res := acquireSlotLua.Exec(ctx, v.client, []string{slotKey(facilityID, slotID)}, []string{
 		strconv.Itoa(int(quotaTotal)),
-		slotTTLSeconds,
+		strconv.Itoa(int(seedUsed)),
+		strconv.FormatInt(ttlSeconds, 10),
 	})
 	val, err := res.AsInt64()
 	if err != nil {
@@ -120,14 +135,17 @@ func NewInMemorySlotLocker() *InMemorySlotLocker {
 	return &InMemorySlotLocker{counts: make(map[string]int32)}
 }
 
-func (m *InMemorySlotLocker) AcquireSlot(_ context.Context, facilityID, slotID uuid.UUID, quotaTotal int32) (int32, error) {
+func (m *InMemorySlotLocker) AcquireSlot(_ context.Context, facilityID, slotID uuid.UUID, quotaTotal, seedUsed int32, _ int64) (int32, error) {
 	if facilityID == uuid.Nil || slotID == uuid.Nil || quotaTotal <= 0 {
 		return 0, ErrQuotaExhausted
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := slotKey(facilityID, slotID)
-	cur := m.counts[key]
+	cur, exists := m.counts[key]
+	if !exists && seedUsed > 0 {
+		cur = seedUsed
+	}
 	if cur >= quotaTotal {
 		return 0, ErrQuotaExhausted
 	}

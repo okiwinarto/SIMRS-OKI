@@ -21,7 +21,8 @@ import type {
   RecordConsentRequest,
   RegisterPatientRequest,
   ReleaseBedResult,
-  SurgeOverrideApproval,
+  SurgeApprovalRecord,
+  SurgeApprovalRequest,
   TaskProgressResult,
   WristbandOutput,
 } from './types';
@@ -52,11 +53,13 @@ export interface FrontOfficeApi {
     occurredAtIso: string
   ): Promise<TaskProgressResult>;
   getKrisDashboard(): Promise<KRISDashboard>;
+  requestSurgeApproval(req: SurgeApprovalRequest): Promise<SurgeApprovalRecord>;
+  approveSurgeApproval(approvalId: string): Promise<SurgeApprovalRecord>;
   allocateBed(req: AllocateBedRequest): Promise<AllocationResult>;
   transferBed(req: {
     encounter_id: string;
     target_bed_id: string;
-    surge_override?: SurgeOverrideApproval;
+    surge_approval_id?: string;
   }): Promise<AllocationResult>;
   moveToDischargeLounge(bedId: string): Promise<ReleaseBedResult>;
   markBedReady(bedId: string): Promise<ReleaseBedResult>;
@@ -88,18 +91,12 @@ export function createFrontOfficeApi(
     method: 'GET' | 'POST',
     url: string,
     body?: unknown,
-    patientIdOverride?: string,
     idempotencyKey?: string
   ): Promise<T> {
     const tabCtx = readTabPatientContext();
-    const effectivePatientId = patientIdOverride ?? tabCtx?.patientId;
 
-    // Delegate POST requests bound to an already-matching tab context directly to createClinicalHttpClient.
-    if (
-      method === 'POST' &&
-      tabCtx &&
-      (!patientIdOverride || patientIdOverride.toLowerCase() === tabCtx.patientId.toLowerCase())
-    ) {
+    // Always delegate tab-bound POST mutations directly to createClinicalHttpClient so X-Context-Patient-Id comes strictly from active tab sessionStorage (never spoofed by payload patient_id).
+    if (method === 'POST' && tabCtx) {
       try {
         return await clinicalClient.postJson<T>(url, body, idempotencyKey);
       } catch (err) {
@@ -118,8 +115,8 @@ export function createFrontOfficeApi(
       headers.set('Content-Type', 'application/json');
       headers.set('Idempotency-Key', idempotencyKey ?? globalThis.crypto.randomUUID());
     }
-    if (effectivePatientId) {
-      headers.set('X-Context-Patient-Id', effectivePatientId);
+    if (tabCtx?.patientId) {
+      headers.set('X-Context-Patient-Id', tabCtx.patientId);
     }
     if (tabCtx?.encounterId) {
       headers.set('X-Context-Encounter-Id', tabCtx.encounterId);
@@ -169,12 +166,11 @@ export function createFrontOfficeApi(
       return requestJson<WristbandOutput>(
         'POST',
         `/api/v1/patients/${encodeURIComponent(patientId)}/wristband-zpl`,
-        {},
-        patientId
+        {}
       );
     },
     checkinAntrol(req) {
-      return requestJson<BookingResult>('POST', '/api/v1/encounters/checkin', req, req.patient_id);
+      return requestJson<BookingResult>('POST', '/api/v1/encounters/checkin', req);
     },
     recordAntrolTask(kodeBooking, taskId, occurredAtIso) {
       return requestJson<TaskProgressResult>(
@@ -186,8 +182,18 @@ export function createFrontOfficeApi(
     getKrisDashboard() {
       return requestJson<KRISDashboard>('GET', '/api/v1/beds/kris-dashboard');
     },
+    requestSurgeApproval(req) {
+      return requestJson<SurgeApprovalRecord>('POST', '/api/v1/beds/surge-approvals', req);
+    },
+    approveSurgeApproval(approvalId) {
+      return requestJson<SurgeApprovalRecord>(
+        'POST',
+        `/api/v1/beds/surge-approvals/${encodeURIComponent(approvalId)}/approve`,
+        {}
+      );
+    },
     allocateBed(req) {
-      return requestJson<AllocationResult>('POST', '/api/v1/beds/allocate', req, req.patient_id);
+      return requestJson<AllocationResult>('POST', '/api/v1/beds/allocate', req);
     },
     transferBed(req) {
       return requestJson<AllocationResult>('POST', '/api/v1/beds/transfer', req);
@@ -217,8 +223,7 @@ export function createFrontOfficeApi(
       return requestJson<ConsentRecord>(
         'POST',
         `/api/v1/patients/${encodeURIComponent(patientId)}/general-consent`,
-        req,
-        patientId
+        req
       );
     },
   };

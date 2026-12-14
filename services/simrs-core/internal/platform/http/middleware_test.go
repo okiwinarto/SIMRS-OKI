@@ -171,11 +171,14 @@ func TestIdempotencyMiddlewareConflictAndHashMismatch(t *testing.T) {
 func TestScrubPIIRemovesNIKAndSecrets(t *testing.T) {
 	t.Parallel()
 
-	raw := `nik=3209123456789012 client_secret=verysecretclient access_token=tok_abc_999 bpjs_card_no=0001234567890 dsn=postgres://simrs_app:SuperSecretDB1!@127.0.0.1:5432/simrs_dev Authorization="Bearer secret.jwt.token" passphrase=mysecretbsre payload={"nik":"3209876543210001"}`
+	sampleUUID := "01950000-0000-7000-8000-000000000001"
+	raw := `id=` + sampleUUID + ` nik=3209123456789012 spaced_nik="3209-1234-5678-9012" gap_nik="3209 1234 5678 9012" client_secret=verysecretclient access_token=tok_abc_999 bpjs_card_no=0001234567890 dsn=postgres://simrs_app:SuperSecretDB1!@127.0.0.1:5432/simrs_dev Authorization="Bearer secret.jwt.token" passphrase=mysecretbsre payload={"nik":"3209876543210001"}`
 	scrubbed := httpplatform.ScrubPII(raw)
 
 	for _, sensitive := range []string{
 		"3209123456789012",
+		"3209-1234-5678-9012",
+		"3209 1234 5678 9012",
 		"3209876543210001",
 		"verysecretclient",
 		"tok_abc_999",
@@ -186,6 +189,7 @@ func TestScrubPIIRemovesNIKAndSecrets(t *testing.T) {
 	} {
 		require.NotContains(t, scrubbed, sensitive)
 	}
+	require.Contains(t, scrubbed, sampleUUID)
 	require.Contains(t, scrubbed, "[REDACTED]")
 }
 

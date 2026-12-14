@@ -94,6 +94,7 @@ CREATE TABLE clinical.encounters (
     satusehat_enc_id    VARCHAR(64),
     spri_number         VARCHAR(64),
     esi_level           SMALLINT CHECK (esi_level IS NULL OR (esi_level BETWEEN 1 AND 5)),
+    diagnosis_cohort    VARCHAR(64),
     airborne_precaution BOOLEAN NOT NULL DEFAULT FALSE,
     tb_ro_active        BOOLEAN NOT NULL DEFAULT FALSE,
     is_restricted_seg   BOOLEAN NOT NULL DEFAULT FALSE,
@@ -117,17 +118,61 @@ CREATE TABLE clinical.encounters_default
 CREATE INDEX idx_encounters_patient_active
     ON clinical.encounters (facility_id, patient_id, status);
 
+CREATE OR REPLACE FUNCTION clinical.prevent_encounter_immutable_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'DELETE' OR TG_OP = 'TRUNCATE' THEN
+        RAISE EXCEPTION 'Pelanggaran Red Line #1: Record clinical.encounters tidak boleh dihapus atau di-truncate.'
+            USING ERRCODE = '42501';
+    END IF;
+    IF OLD.status IN ('DISCHARGED', 'CANCELLED') THEN
+        IF current_setting('app.empi_lineage_reassign', true) = 'true'
+           AND NEW.facility_id IS NOT DISTINCT FROM OLD.facility_id
+           AND NEW.unit_id IS NOT DISTINCT FROM OLD.unit_id
+           AND NEW.dpjp_id IS NOT DISTINCT FROM OLD.dpjp_id
+           AND NEW.encounter_class IS NOT DISTINCT FROM OLD.encounter_class
+           AND NEW.satusehat_enc_id IS NOT DISTINCT FROM OLD.satusehat_enc_id
+           AND NEW.spri_number IS NOT DISTINCT FROM OLD.spri_number
+           AND NEW.esi_level IS NOT DISTINCT FROM OLD.esi_level
+           AND NEW.diagnosis_cohort IS NOT DISTINCT FROM OLD.diagnosis_cohort
+           AND NEW.airborne_precaution IS NOT DISTINCT FROM OLD.airborne_precaution
+           AND NEW.tb_ro_active IS NOT DISTINCT FROM OLD.tb_ro_active
+           AND NEW.is_restricted_seg IS NOT DISTINCT FROM OLD.is_restricted_seg
+           AND NEW.bed_id IS NOT DISTINCT FROM OLD.bed_id
+           AND NEW.consent_id IS NOT DISTINCT FROM OLD.consent_id
+           AND NEW.in_discharge_lounge IS NOT DISTINCT FROM OLD.in_discharge_lounge
+           AND NEW.status IS NOT DISTINCT FROM OLD.status
+           AND NEW.admitted_at IS NOT DISTINCT FROM OLD.admitted_at
+           AND NEW.discharged_at IS NOT DISTINCT FROM OLD.discharged_at THEN
+            RETURN NEW;
+        END IF;
+        RAISE EXCEPTION 'Pelanggaran Red Line #1: Kunjungan final DISCHARGED/CANCELLED bersifat append-only permanen.'
+            USING ERRCODE = '42501';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_immutable_clinical_encounters
+    BEFORE UPDATE OR DELETE ON clinical.encounters
+    FOR EACH ROW EXECUTE FUNCTION clinical.prevent_encounter_immutable_mutation();
+
+CREATE TRIGGER trg_no_truncate_clinical_encounters
+    BEFORE TRUNCATE ON clinical.encounters
+    FOR EACH STATEMENT EXECUTE FUNCTION clinical.prevent_encounter_immutable_mutation();
+
 -- 5. Jadwal Dokter HFIS & Antrean Omnichannel + Antrol Task ID 1-7 / 99
 CREATE TABLE core.doctor_schedule_slots (
-    slot_id       UUID PRIMARY KEY DEFAULT uuidv7(),
-    facility_id   UUID NOT NULL REFERENCES core.facilities(facility_id),
-    poly_code     VARCHAR(16) NOT NULL CHECK (char_length(trim(poly_code)) > 0),
-    doctor_id     UUID NOT NULL,
-    schedule_date DATE NOT NULL,
-    session_code  VARCHAR(16) NOT NULL CHECK (char_length(trim(session_code)) > 0),
-    quota_total   INT NOT NULL CHECK (quota_total > 0),
-    quota_used    INT NOT NULL DEFAULT 0 CHECK (quota_used >= 0 AND quota_used <= quota_total),
-    status        TEXT NOT NULL CHECK (status IN ('OPEN', 'DOCTOR_LEAVE', 'CLOSED')) DEFAULT 'OPEN',
+    slot_id           UUID PRIMARY KEY DEFAULT uuidv7(),
+    facility_id       UUID NOT NULL REFERENCES core.facilities(facility_id),
+    poly_code         VARCHAR(16) NOT NULL CHECK (char_length(trim(poly_code)) > 0),
+    doctor_id         UUID NOT NULL,
+    schedule_date     DATE NOT NULL,
+    session_code      VARCHAR(16) NOT NULL CHECK (char_length(trim(session_code)) > 0),
+    quota_total       INT NOT NULL CHECK (quota_total > 0),
+    quota_used        INT NOT NULL DEFAULT 0 CHECK (quota_used >= 0 AND quota_used <= quota_total),
+    next_queue_number INT NOT NULL DEFAULT 0 CHECK (next_queue_number >= 0),
+    status            TEXT NOT NULL CHECK (status IN ('OPEN', 'DOCTOR_LEAVE', 'CLOSED')) DEFAULT 'OPEN',
     hfis_ref      VARCHAR(64),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -218,8 +263,9 @@ CREATE TABLE core.bed_rooms (
     kris_ensuite_bathroom          BOOLEAN NOT NULL DEFAULT TRUE,
     kris_accessible_bathroom       BOOLEAN NOT NULL DEFAULT TRUE,
     kris_o2_outlet                 BOOLEAN NOT NULL DEFAULT TRUE,
-    active_sex_lock                CHAR(1) CHECK (active_sex_lock IS NULL OR active_sex_lock IN ('L', 'P')),
+    active_sex_lock                CHAR(1) CHECK (active_sex_lock IS NULL OR active_sex_lock IN ('L', 'P', 'U')),
     active_age_group_lock          TEXT CHECK (active_age_group_lock IS NULL OR active_age_group_lock IN ('DEWASA', 'ANAK', 'NEONATUS')),
+    active_diagnosis_cohort        VARCHAR(64),
     neg_pressure_pa                DOUBLE PRECISION,
     created_at                     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at                     TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -266,6 +312,26 @@ CREATE TRIGGER trg_no_truncate_bed_surge_overrides
     BEFORE TRUNCATE ON audit.bed_surge_overrides
     FOR EACH STATEMENT EXECUTE FUNCTION audit.prevent_p04_audit_mutation();
 
+CREATE TABLE core.bed_surge_approvals (
+    approval_id              UUID PRIMARY KEY DEFAULT uuidv7(),
+    facility_id              UUID NOT NULL REFERENCES core.facilities(facility_id),
+    room_id                  UUID NOT NULL REFERENCES core.bed_rooms(room_id),
+    patient_id               UUID NOT NULL REFERENCES core.patients(patient_id),
+    diagnosis_cohort         TEXT NOT NULL CHECK (char_length(trim(diagnosis_cohort)) > 0),
+    requested_by             UUID NOT NULL,
+    ppi_approver_id          UUID,
+    ppi_approved_at          TIMESTAMPTZ,
+    kabid_yanmed_approver_id UUID,
+    kabid_yanmed_approved_at TIMESTAMPTZ,
+    reason                   TEXT NOT NULL CHECK (char_length(trim(reason)) >= 10),
+    consumed_at              TIMESTAMPTZ,
+    expires_at               TIMESTAMPTZ NOT NULL,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (ppi_approver_id IS NULL OR ppi_approver_id <> requested_by),
+    CHECK (kabid_yanmed_approver_id IS NULL OR kabid_yanmed_approver_id <> requested_by),
+    CHECK (ppi_approver_id IS NULL OR kabid_yanmed_approver_id IS NULL OR ppi_approver_id <> kabid_yanmed_approver_id)
+);
+
 -- 7. General Consent PDF/A-3 & Delayed Consent Emergensi 1x24 Jam (FR-012)
 CREATE TABLE core.general_consents (
     consent_id                 UUID PRIMARY KEY DEFAULT uuidv7(),
@@ -291,6 +357,68 @@ CREATE TABLE core.general_consents (
         (consent_mode = 'DELAYED_EMERGENCY' AND delayed_deadline_at IS NOT NULL)
     )
 );
+
+CREATE OR REPLACE FUNCTION core.prevent_general_consent_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'DELETE' OR TG_OP = 'TRUNCATE' THEN
+        RAISE EXCEPTION 'Pelanggaran Red Line #1: General Consent tidak boleh dihapus atau di-truncate.'
+            USING ERRCODE = '42501';
+    END IF;
+    -- Allow EMPI lineage patient_id reassignment during Merge/Unmerge
+    IF current_setting('app.empi_lineage_reassign', true) = 'true'
+       AND NEW.consent_id IS NOT DISTINCT FROM OLD.consent_id
+       AND NEW.facility_id IS NOT DISTINCT FROM OLD.facility_id
+       AND NEW.encounter_id IS NOT DISTINCT FROM OLD.encounter_id
+       AND NEW.consent_mode IS NOT DISTINCT FROM OLD.consent_mode
+       AND NEW.signer_name IS NOT DISTINCT FROM OLD.signer_name
+       AND NEW.signer_relation IS NOT DISTINCT FROM OLD.signer_relation
+       AND NEW.signature_sha256 IS NOT DISTINCT FROM OLD.signature_sha256
+       AND NEW.pdp_clause_accepted IS NOT DISTINCT FROM OLD.pdp_clause_accepted
+       AND NEW.satusehat_clause_accepted IS NOT DISTINCT FROM OLD.satusehat_clause_accepted
+       AND NEW.pdf_content_sha256 IS NOT DISTINCT FROM OLD.pdf_content_sha256
+       AND NEW.archive_uri IS NOT DISTINCT FROM OLD.archive_uri
+       AND NEW.verified_by IS NOT DISTINCT FROM OLD.verified_by
+       AND NEW.signed_at IS NOT DISTINCT FROM OLD.signed_at
+       AND NEW.delayed_deadline_at IS NOT DISTINCT FROM OLD.delayed_deadline_at
+       AND NEW.completed_at IS NOT DISTINCT FROM OLD.completed_at
+       AND NEW.created_at IS NOT DISTINCT FROM OLD.created_at THEN
+        RETURN NEW;
+    END IF;
+    -- Allow transitioning uncompleted DELAYED_EMERGENCY completed_at exactly once
+    IF OLD.consent_mode = 'DELAYED_EMERGENCY'
+       AND OLD.completed_at IS NULL
+       AND NEW.completed_at IS NOT NULL
+       AND NEW.consent_id IS NOT DISTINCT FROM OLD.consent_id
+       AND NEW.facility_id IS NOT DISTINCT FROM OLD.facility_id
+       AND NEW.patient_id IS NOT DISTINCT FROM OLD.patient_id
+       AND NEW.encounter_id IS NOT DISTINCT FROM OLD.encounter_id
+       AND NEW.consent_mode IS NOT DISTINCT FROM OLD.consent_mode
+       AND NEW.signer_name IS NOT DISTINCT FROM OLD.signer_name
+       AND NEW.signer_relation IS NOT DISTINCT FROM OLD.signer_relation
+       AND NEW.signature_sha256 IS NOT DISTINCT FROM OLD.signature_sha256
+       AND NEW.pdp_clause_accepted IS NOT DISTINCT FROM OLD.pdp_clause_accepted
+       AND NEW.satusehat_clause_accepted IS NOT DISTINCT FROM OLD.satusehat_clause_accepted
+       AND NEW.pdf_content_sha256 IS NOT DISTINCT FROM OLD.pdf_content_sha256
+       AND NEW.archive_uri IS NOT DISTINCT FROM OLD.archive_uri
+       AND NEW.verified_by IS NOT DISTINCT FROM OLD.verified_by
+       AND NEW.signed_at IS NOT DISTINCT FROM OLD.signed_at
+       AND NEW.delayed_deadline_at IS NOT DISTINCT FROM OLD.delayed_deadline_at
+       AND NEW.created_at IS NOT DISTINCT FROM OLD.created_at THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'Pelanggaran Red Line #1: General Consent PDF/A-3 yang telah final bersifat append-only permanen.'
+        USING ERRCODE = '42501';
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_immutable_general_consents
+    BEFORE UPDATE OR DELETE ON core.general_consents
+    FOR EACH ROW EXECUTE FUNCTION core.prevent_general_consent_mutation();
+
+CREATE TRIGGER trg_no_truncate_general_consents
+    BEFORE TRUNCATE ON core.general_consents
+    FOR EACH STATEMENT EXECUTE FUNCTION core.prevent_general_consent_mutation();
 
 -- 8. Multi-Facility FORCE Row-Level Security (ADR-007)
 ALTER TABLE core.empi_review_queue ENABLE ROW LEVEL SECURITY;
@@ -347,13 +475,19 @@ CREATE POLICY rls_bed_surge_overrides_facility ON audit.bed_surge_overrides
     USING (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID)
     WITH CHECK (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID);
 
+ALTER TABLE core.bed_surge_approvals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.bed_surge_approvals FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_bed_surge_approvals_facility ON core.bed_surge_approvals
+    USING (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID)
+    WITH CHECK (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID);
+
 ALTER TABLE core.general_consents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.general_consents FORCE ROW LEVEL SECURITY;
 CREATE POLICY rls_general_consents_facility ON core.general_consents
     USING (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID)
     WITH CHECK (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID);
 
--- 9. Hak Akses Runtime Non-Superuser simrs_app (tanpa DELETE; audit/event append-only)
+-- 9. Hak Akses Runtime Non-Superuser simrs_app (tanpa DELETE; audit/event/consent append-only)
 GRANT USAGE, SELECT ON SEQUENCE core.patient_no_rm_seq TO simrs_app;
 GRANT SELECT, INSERT, UPDATE ON core.empi_review_queue TO simrs_app;
 GRANT SELECT, INSERT ON audit.empi_lineage TO simrs_app;
@@ -364,4 +498,5 @@ GRANT SELECT, INSERT ON core.antrol_task_events TO simrs_app;
 GRANT SELECT, INSERT, UPDATE ON core.bed_rooms TO simrs_app;
 GRANT SELECT, INSERT, UPDATE ON core.locations_beds TO simrs_app;
 GRANT SELECT, INSERT ON audit.bed_surge_overrides TO simrs_app;
-GRANT SELECT, INSERT, UPDATE ON core.general_consents TO simrs_app;
+GRANT SELECT, INSERT, UPDATE ON core.bed_surge_approvals TO simrs_app;
+GRANT SELECT, INSERT, UPDATE (completed_at, patient_id) ON core.general_consents TO simrs_app;

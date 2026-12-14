@@ -334,6 +334,7 @@ type ClinicalEncounter struct {
 	SatusehatEncID     pgtype.Text        `json:"satusehat_enc_id"`
 	SpriNumber         pgtype.Text        `json:"spri_number"`
 	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	DiagnosisCohort    pgtype.Text        `json:"diagnosis_cohort"`
 	AirbornePrecaution bool               `json:"airborne_precaution"`
 	TbRoActive         bool               `json:"tb_ro_active"`
 	IsRestrictedSeg    bool               `json:"is_restricted_seg"`
@@ -355,6 +356,7 @@ type ClinicalEncounters20262027 struct {
 	SatusehatEncID     pgtype.Text        `json:"satusehat_enc_id"`
 	SpriNumber         pgtype.Text        `json:"spri_number"`
 	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	DiagnosisCohort    pgtype.Text        `json:"diagnosis_cohort"`
 	AirbornePrecaution bool               `json:"airborne_precaution"`
 	TbRoActive         bool               `json:"tb_ro_active"`
 	IsRestrictedSeg    bool               `json:"is_restricted_seg"`
@@ -376,6 +378,7 @@ type ClinicalEncountersDefault struct {
 	SatusehatEncID     pgtype.Text        `json:"satusehat_enc_id"`
 	SpriNumber         pgtype.Text        `json:"spri_number"`
 	EsiLevel           pgtype.Int2        `json:"esi_level"`
+	DiagnosisCohort    pgtype.Text        `json:"diagnosis_cohort"`
 	AirbornePrecaution bool               `json:"airborne_precaution"`
 	TbRoActive         bool               `json:"tb_ro_active"`
 	IsRestrictedSeg    bool               `json:"is_restricted_seg"`
@@ -479,24 +482,43 @@ type CoreBedRoom struct {
 	KrisO2Outlet               bool               `json:"kris_o2_outlet"`
 	ActiveSexLock              pgtype.Text        `json:"active_sex_lock"`
 	ActiveAgeGroupLock         pgtype.Text        `json:"active_age_group_lock"`
+	ActiveDiagnosisCohort      pgtype.Text        `json:"active_diagnosis_cohort"`
 	NegPressurePa              pgtype.Float8      `json:"neg_pressure_pa"`
 	CreatedAt                  pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt                  pgtype.Timestamptz `json:"updated_at"`
 }
 
+type CoreBedSurgeApproval struct {
+	ApprovalID            uuid.UUID          `json:"approval_id"`
+	FacilityID            uuid.UUID          `json:"facility_id"`
+	RoomID                uuid.UUID          `json:"room_id"`
+	PatientID             uuid.UUID          `json:"patient_id"`
+	DiagnosisCohort       string             `json:"diagnosis_cohort"`
+	RequestedBy           uuid.UUID          `json:"requested_by"`
+	PpiApproverID         uuid.NullUUID      `json:"ppi_approver_id"`
+	PpiApprovedAt         pgtype.Timestamptz `json:"ppi_approved_at"`
+	KabidYanmedApproverID uuid.NullUUID      `json:"kabid_yanmed_approver_id"`
+	KabidYanmedApprovedAt pgtype.Timestamptz `json:"kabid_yanmed_approved_at"`
+	Reason                string             `json:"reason"`
+	ConsumedAt            pgtype.Timestamptz `json:"consumed_at"`
+	ExpiresAt             pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt             pgtype.Timestamptz `json:"created_at"`
+}
+
 type CoreDoctorScheduleSlot struct {
-	SlotID       uuid.UUID          `json:"slot_id"`
-	FacilityID   uuid.UUID          `json:"facility_id"`
-	PolyCode     string             `json:"poly_code"`
-	DoctorID     uuid.UUID          `json:"doctor_id"`
-	ScheduleDate pgtype.Date        `json:"schedule_date"`
-	SessionCode  string             `json:"session_code"`
-	QuotaTotal   int32              `json:"quota_total"`
-	QuotaUsed    int32              `json:"quota_used"`
-	Status       string             `json:"status"`
-	HfisRef      pgtype.Text        `json:"hfis_ref"`
-	CreatedAt    pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
+	SlotID          uuid.UUID          `json:"slot_id"`
+	FacilityID      uuid.UUID          `json:"facility_id"`
+	PolyCode        string             `json:"poly_code"`
+	DoctorID        uuid.UUID          `json:"doctor_id"`
+	ScheduleDate    pgtype.Date        `json:"schedule_date"`
+	SessionCode     string             `json:"session_code"`
+	QuotaTotal      int32              `json:"quota_total"`
+	QuotaUsed       int32              `json:"quota_used"`
+	NextQueueNumber int32              `json:"next_queue_number"`
+	Status          string             `json:"status"`
+	HfisRef         pgtype.Text        `json:"hfis_ref"`
+	CreatedAt       pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `json:"updated_at"`
 }
 
 type CoreEmpiReviewQueue struct {
